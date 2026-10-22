@@ -36,7 +36,7 @@ int main() {
 
     server.set_mount_point("/images", "./images"); // Serve image files from the local images folder.
 
-    // Respond when the browser requests the card inventory.
+    // Sends the card list to the browser.
     server.Get("/api/cards", [&cards](const httplib::Request&, httplib::Response& response) {
         string cardDetails = "["; // Start the JSON array.
 
@@ -67,7 +67,7 @@ int main() {
         response.set_file_content("script.js", "text/javascript");
     });
 
-    // Handle the form submission to add a new card to the inventory.
+    // Adds a card.
     server.Post("/api/cards", [&cards](const httplib::Request& request, httplib::Response& response) {
         string pokemonName = request.body; // Get the name of the Pokémon from the request body.
         Card newCard{}; // Create a new Card object.
@@ -77,6 +77,7 @@ int main() {
         response.set_content("Card added", "text/plain"); // Respond with a confirmation message.
     });
     
+    // Updates a cards quantity.
     server.Put("/api/cards", [&cards](const httplib::Request& request, httplib::Response& response) {
         string ownershipData = request.body; // Get the ownership data from the request body.
         size_t separator = ownershipData.find('\n'); // Find the separator between the Pokémon name and the ownership status.
@@ -88,31 +89,31 @@ int main() {
 
         string pokemonName = ownershipData.substr(0, separator); // Extract the Pokémon name before the newline.
         
-        string quantityText = ownershipData.substr(separator + 1); // Extract the ownership status after the newline.
+        string quantityText = ownershipData.substr(separator + 1); // Extract the quantity after the newline.
         
-        if (quantityText.empty()) { // If the ownership status is empty, return a bad request response.
+        if (quantityText.empty()) { // If the quantity is empty, return a bad request response.
             response.status = 400; // Bad Request
             return;
         }
 
-        for (char character : quantityText) { // Check if the ownership status contains only digits.
+        for (char character : quantityText) { // Check if the quantity contains only digits.
             if (!isdigit(static_cast<unsigned char>(character))) { // If a non-digit character is found, return a bad request response.
                 response.status = 400; // Bad Request
                 return;
             }
         }
 
-        if (quantityText.length() > 3) { // If the ownership status is too long (more than 3 digits), return a bad request response.
+        if (quantityText.length() > 3) { // If the quantity is too long (more than 3 digits), return a bad request response.
             response.status = 400; // Bad Request
             return;
         }
 
-        int quantity = stoi(quantityText); // Convert the ownership status to an integer.
+        int quantity = stoi(quantityText); // Convert the quantity to an integer.
 
         for (int i = 0; i < cards.size(); i++) {
             if (cards[i].pokemon == pokemonName) {
-                cards[i].quantity = quantity; // Update the card's quantity based on the ownership status.
-                response.set_content("Ownership updated", "text/plain"); // Respond with a confirmation message.
+                cards[i].quantity = quantity; // Update the card's quantity based on the quantity.
+                response.set_content("Quantity updated", "text/plain"); // Respond with a confirmation message.
                 return;
             }
         }
@@ -121,6 +122,7 @@ int main() {
 
     });
 
+    // Removes a card.
     server.Delete("/api/cards", [&cards](const httplib::Request& request, httplib::Response& response) {
         string pokemonName = request.body; // Get the name of the Pokémon to remove from the request body.
 
@@ -131,7 +133,7 @@ int main() {
                 return;
             }
         }
-
+        
         response.status = 404; // Not Found if the Pokémon name is not in the inventory.
 
     });
