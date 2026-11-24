@@ -8,18 +8,19 @@
 
 <body>
     <nav>
-        <button class="button">Home</button>
-        <button class="button">My Binders</button>
+        <button type="button" class="button" onclick="window.location.assign('/')">Home</button>
+        <button type="button" class="button" id="my-binders-button">My Binders</button> <!-- Give JavaScript an ID to find the My Binders button. -->
         <button class="button">My Cards</button>
         <button class="button">Pok&eacute;dex</button>
         <button class="login-button">Login</button>
         <button class="signup-button">Sign Up</button>
-
     </nav>
+
+    <ul id="binder-list"></ul> <!-- JavaScript adds one list item for each saved binder. -->
+
     <h1>My Pok&eacute;mon Binder</h1>
 
-    <!-- Show the first cards name here using JavaScript. -->
-    <p id="card-name"></p>
+    <p id="card-name"></p> <!-- Show the first cards name here using JavaScript. -->
 
     <form id="add-card-form">
         <label for="pokemon-name">Pok&eacute;mon Name</label>
@@ -28,12 +29,37 @@
     </form>
 
     <input type="search" id="card-search" placeholder="Search cards">
+     
+    <!-- Show the picker after a saved binder opens. -->
+    <form id="add-to-binder-form" hidden>
+        <label for="binder-card-picker">Card to add</label>
+        <select id="binder-card-picker" required></select>
+        <button type="submit">Add to binder</button>
+        <p id="binder-add-status" role="status"></p>
+    </form>
 
-     <!-- Hold the card elements created by Javascript. -->
-    <div id="card-list"></div>
+    <div id="card-list"></div> <!-- Hold the card elements created by Javascript. -->
 
-    <!-- Load the JavaScript that will communicate with our C++ server. -->
-    <script src="script.js"></script>
+    <!-- Show details for the card the user clicked. -->
+    <dialog id="card-details-dialog" aria-labelledby="card-details-title">
+        <h2 id="card-details-title">Card Details</h2>
+        <p id="card-details-name"></p>
+
+        <!-- Show the saved details for the selected card. -->
+        <p><strong>Set:</strong> <span id="card-details-set"></span></p>
+        <p><strong>Rarity:</strong> <span id="card-details-rarity"></span></p>
+        <!-- Show one condition editor for each group of owned copies. -->
+        <p><strong>Condition:</strong></p>
+        <div id="card-details-condition"></div>
+        <p id="card-details-status" role="status"></p>
+
+        <!-- Close the details window and return to the binder. -->
+        <form method="dialog">
+            <button type="submit">Close</button>
+        </form>
+    </dialog>
+
+    <script src="script.js"></script> <!-- Load the JavaScript that will communicate with our C++ server. -->
 
 </body>
 </html>

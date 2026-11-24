@@ -2,7 +2,10 @@
 #include <string>
 #include <vector>
 #include <cctype>
+#include <cstdlib>
+
 #include "httplib.h"
+#include <mysql.h>
 
 using namespace std;
 
@@ -12,16 +15,66 @@ struct Card {
     string setName;
     string cardNumber;
     string version;
+    int cardId = 0; // Store the card's MySQL ID.
 };
 
 int main() {
-    vector<Card> cards = {
-        {"Pikachu", 0, "151 Set", "58/102", "Standard"},
-        {"Charizard", 0, "Phantasmal Flames", "4/102", "Standard"},
-        {"Bulbasaur", 0, "30th Anniversary", "44/102", "Standard"},
-        {"Slowbro", 0, "Pitch Black", "63/102", "Reverse Holo"},
-        {"Jigglypuff", 0, "Hidden Fates", "39/102", "Holo"}
-    };
+    vector<Card> cards;
+
+    // Use the same password and connection settings as mysql_test.cpp.
+    const char* password = std::getenv("CAPSTONE_DB_PASSWORD");
+    if (password == nullptr) {
+        cerr << "CAPSTONE_DB_PASSWORD is not set.\n";
+        return 1;
+    }
+
+    MYSQL* db = mysql_init(nullptr);
+    if (db == nullptr) {
+        cerr << "Could not initialize MySQL.\n";
+        return 1;
+    }
+
+    if (!mysql_real_connect(db, "127.0.0.1", "root", password,
+                            "capstone", 3306, nullptr, 0)) {
+        cerr << "MySQL connection failed: " << mysql_error(db) << '\n';
+        mysql_close(db);
+        return 1;
+    }
+
+    // Load each card's name, quantity, and ID.
+    const char* loadCardsSql =
+        "SELECT c.pokemon_name, COALESCE(SUM(o.quantity), 0), c.card_id "
+        "FROM cards AS c "
+        "LEFT JOIN collection AS o ON o.card_id = c.card_id "
+        "GROUP BY c.card_id, c.pokemon_name "
+        "ORDER BY c.card_id";   
+
+    if (mysql_query(db, loadCardsSql) != 0) {
+        cerr << "Could not load cards: " << mysql_error(db) << '\n';
+        mysql_close(db);
+        return 1;
+    }
+
+    MYSQL_RES* result = mysql_store_result(db);
+    if (result == nullptr) {
+        cerr << "Could not read card results: " << mysql_error(db) << '\n';
+        mysql_close(db);
+        return 1;
+    }
+
+    while (MYSQL_ROW row = mysql_fetch_row(result)) {
+        if (row[0] != nullptr) {
+
+            // Read the quantity from the second SQL column.
+        int quantity = stoi(row[1]);
+        cards.push_back({row[0], quantity, "", "", "", stoi(row[2])});
+        }
+    }
+
+    mysql_free_result(result);
+    mysql_close(db);
+
+    cout << "Loaded " << cards.size() << " card(s) from MySQL.\n";
     
     httplib::Server server;
 
@@ -36,6 +89,341 @@ int main() {
 
     server.set_mount_point("/images", "./images"); // Serve image files from the local images folder.
 
+    // Run this code when the browser requests GET /api/binders.
+    // Capture password so the handler can use the app's MySQL credentials.
+    server.Get("/api/binders", [password](const httplib::Request&, httplib::Response& response) {
+
+        // Create a MySQL handle for this request.
+        MYSQL* db = mysql_init(nullptr);
+
+        if (db == nullptr) {
+            response.status = 500;
+            return;
+        }
+
+        // Connect to the same capstone database you queried in Workbench.
+        if (mysql_real_connect(db, "127.0.0.1", "root", password, "capstone", 3306, nullptr, 0) == nullptr) {
+            cerr << "Could not connect to load binders: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        // Use the query you tested. It returns one row containing a JSON list.
+        const string sql =
+            "SELECT COALESCE("
+            "JSON_ARRAYAGG(JSON_OBJECT('binderId', binder_id, 'name', binder_name)), "
+            "JSON_ARRAY()) "
+            "FROM capstone.binders";
+
+        // Run the query. Log any MySQL error in the server terminal.
+        if (mysql_query(db, sql.c_str()) != 0) {
+            cerr << "Could not load binders: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        // Read the query result so we can send it to the browser.
+        MYSQL_RES* result = mysql_store_result(db);
+        if (result == nullptr) {
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        // row[0] is the first cell, the same JSON list you saw in Workbench.
+        MYSQL_ROW row = mysql_fetch_row(result);
+        if (row != nullptr && row[0] != nullptr) {
+            response.set_content(row[0], "application/json");
+        } else {
+            response.status = 500;
+        }
+
+        // Release the query result and close this request's connection.
+        mysql_free_result(result);
+        mysql_close(db);
+    });
+
+    // Load the cards linked to the selected binder.
+    server.Get(R"(/api/binders/([0-9]+)/cards)", [password](const httplib::Request& request, httplib::Response& response) {
+        
+        // The route accepts only digits for the binder ID.
+        const string binderId = request.matches[1].str();
+
+        MYSQL* db = mysql_init(nullptr);
+        if (db == nullptr) {
+            response.status = 500;
+            return;
+        }
+
+        if (mysql_real_connect(db, "127.0.0.1", "root", password, "capstone", 3306, nullptr, 0) == nullptr) {
+            cerr << "Could not connect to load binder cards: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        // Return each linked card's ID, name, and total owned quantity.
+        const string sql =
+            "SELECT COALESCE("
+            "JSON_ARRAYAGG(JSON_OBJECT("
+            "'cardId', c.card_id, 'pokemon', c.pokemon_name, "
+            "'quantity', COALESCE(("
+            "SELECT SUM(o.quantity) FROM capstone.collection AS o "
+            "WHERE o.card_id = c.card_id"
+            "), 0))), "
+            "JSON_ARRAY()) "
+            "FROM capstone.binder_cards AS bc "
+            "JOIN capstone.cards AS c ON c.card_id = bc.card_id "
+            "WHERE bc.binder_id = " + binderId;
+
+        if (mysql_query(db, sql.c_str()) != 0) {
+            cerr << "Could not load binder cards: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        MYSQL_RES* result = mysql_store_result(db);
+        if (result == nullptr) {
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        MYSQL_ROW row = mysql_fetch_row(result);
+        if (row != nullptr && row[0] != nullptr) {
+            response.set_content(row[0], "application/json");
+        } else {
+            response.status = 500;
+        }
+
+        mysql_free_result(result);
+        mysql_close(db);
+    });
+
+
+    // Add an existing catalog card to one binder.
+    server.Put(R"(/api/binders/([0-9]+)/cards/([0-9]+))", [password](const httplib::Request& request, httplib::Response& response) {
+        // The route accepts only digits for the binder and card IDs.
+        const string binderId = request.matches[1].str();
+        const string cardId = request.matches[2].str();
+
+        MYSQL* db = mysql_init(nullptr);
+        if (db == nullptr) {
+            response.status = 500;
+            return;
+        }
+
+        // Count an existing link as a successful request.
+        if (!mysql_real_connect(db, "127.0.0.1", "root", password, "capstone", 3306, nullptr, CLIENT_FOUND_ROWS)) {
+            cerr << "Could not connect to add binder card: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        // Create the link only if both records exist. Keep one link per card and binder.
+        const string sql =
+            "INSERT INTO binder_cards (binder_id, card_id) "
+            "SELECT b.binder_id, c.card_id FROM binders AS b CROSS JOIN cards AS c "
+            "WHERE b.binder_id = " + binderId + " AND c.card_id = " + cardId +
+            " ON DUPLICATE KEY UPDATE card_id = binder_cards.card_id";
+
+        if (mysql_query(db, sql.c_str()) != 0) {
+            cerr << "Could not add binder card: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        const bool linked = mysql_affected_rows(db) > 0;
+        mysql_close(db);
+
+        if (!linked) {
+            response.set_content("Binder or card not found.", "text/plain");
+            response.status = 404;
+            return;
+        }
+
+        response.status = 204;
+    });
+
+    // Remove a card from one binder.
+    server.Delete(R"(/api/binders/([0-9]+)/cards/([0-9]+))", [password](const httplib::Request& request, httplib::Response& response) {
+        // The route accepts only digits for the binder and card IDs.
+        const string binderId = request.matches[1].str();
+        const string cardId = request.matches[2].str();
+
+        MYSQL* db = mysql_init(nullptr);
+        if (db == nullptr) {
+            response.status = 500;
+            return;
+        }
+
+        if (!mysql_real_connect(db, "127.0.0.1", "root", password, "capstone", 3306, nullptr, 0)) {
+            cerr << "Could not connect to remove binder card: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        // Delete only the link for this binder and card.
+        const string sql = "DELETE FROM binder_cards WHERE binder_id = " + binderId + " AND card_id = " + cardId;
+
+        if (mysql_query(db, sql.c_str()) != 0) {
+            cerr << "Could not remove binder card: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        mysql_close(db);
+        response.status = 204;
+    });
+
+    // Load the saved details for the card the user clicked.
+    server.Get(R"(/api/cards/([0-9]+)/details)", [password](const httplib::Request& request, httplib::Response& response) {
+        // The route only matches card IDs made up of digits.
+        const string cardId = request.matches[1].str();
+
+        MYSQL* db = mysql_init(nullptr);
+        if (db == nullptr) {
+            response.status = 500;
+            return;
+        }
+
+        if (!mysql_real_connect(db, "127.0.0.1", "root", password, "capstone", 3306, nullptr, 0)) {
+            cerr << "Could not connect to load card details: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        // Set and rarity describe the printing. Condition describes the owned copies.
+        const string sql =
+            "SELECT JSON_OBJECT("
+            "'cardId', c.card_id, 'pokemon', c.pokemon_name, "
+            "'setName', c.set_name, 'rarity', c.rarity, "
+            "'conditions', COALESCE(("
+            "SELECT JSON_ARRAYAGG(JSON_OBJECT("
+            "'condition', o.card_condition, 'quantity', o.quantity)) "
+            "FROM collection AS o WHERE o.card_id = c.card_id AND o.quantity > 0"
+            "), JSON_ARRAY())) "
+            "FROM cards AS c WHERE c.card_id = " + cardId;
+
+        if (mysql_query(db, sql.c_str()) != 0) {
+            cerr << "Could not load card details: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        MYSQL_RES* result = mysql_store_result(db);
+        if (result == nullptr) {
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        // Send the details as JSON, or return 404 if the card ID is missing.
+        MYSQL_ROW row = mysql_fetch_row(result);
+        if (row != nullptr) {
+            response.set_content(row[0], "application/json");
+        } else {
+            response.status = 404;
+        }
+
+        mysql_free_result(result);
+        mysql_close(db);
+    });
+
+    // Save a new condition for a group of owned copies.
+    server.Put(R"(/api/cards/([0-9]+)/condition)", [password](const httplib::Request& request, httplib::Response& response) {
+        const string cardId = request.matches[1].str();
+
+        // Read the old and new conditions from the request URL.
+        if (!request.has_param("from") || !request.has_param("to")) {
+            response.set_content("Choose both conditions.", "text/plain");
+            response.status = 400;
+            return;
+        }
+
+        const string oldCondition = request.get_param_value("from");
+        const string newCondition = request.get_param_value("to");
+
+        // Only these labels may be used in the SQL statements below.
+        const auto isValidCondition = [](const string& condition) {
+            return condition == "Unknown" || condition == "Near Mint" || condition == "Lightly Played" || condition == "Moderately Played" || condition == "Heavily Played" || condition == "Damaged";
+        };
+
+        if (!isValidCondition(oldCondition) || !isValidCondition(newCondition) || oldCondition == newCondition) {
+            response.set_content("Choose a different valid condition.", "text/plain");
+            response.status = 400;
+            return;
+        }
+
+        MYSQL* db = mysql_init(nullptr);
+        if (db == nullptr) {
+            response.status = 500;
+            return;
+        }
+
+        if (!mysql_real_connect(db, "127.0.0.1", "root", password, "capstone", 3306, nullptr, 0)) {
+            cerr << "Could not connect to save condition: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            return;
+        }
+
+        // Roll back both changes if either statement fails.
+        const auto failSave = [&](int status, const char* message) {
+            mysql_rollback(db);
+            mysql_close(db);
+            response.set_content(message, "text/plain");
+            response.status = status;
+        };
+
+        if (mysql_query(db, "START TRANSACTION") != 0) {
+            failSave(500, "Could not start the condition update.");
+            return;
+        }
+
+        // Copy the quantity to the new condition, adding to it if it already exists.
+        const string moveSql =
+            "INSERT INTO collection (card_id, card_condition, quantity) "
+            "SELECT old_row.card_id, '" + newCondition + "', old_row.quantity "
+            "FROM collection AS old_row "
+            "WHERE old_row.card_id = " + cardId +
+            " AND old_row.card_condition = '" + oldCondition + "' "
+            "AND old_row.quantity > 0 "
+            "ON DUPLICATE KEY UPDATE quantity = collection.quantity + old_row.quantity";
+
+        if (mysql_query(db, moveSql.c_str()) != 0) {
+            cerr << "Could not move condition quantity: " << mysql_error(db) << '\n';
+            failSave(500, "Could not save the condition.");
+            return;
+        }
+
+        if (mysql_affected_rows(db) == 0) {
+            failSave(404, "No owned copies were found under the old condition.");
+            return;
+        }
+
+        // Remove the old group after its quantity has been moved.
+        const string deleteSql = "DELETE FROM collection WHERE card_id = " + cardId + " AND card_condition = '" + oldCondition + "'";
+
+        if (mysql_query(db, deleteSql.c_str()) != 0 || mysql_commit(db) != 0) {
+            cerr << "Could not finish the condition update: " << mysql_error(db) << '\n';
+            failSave(500, "Could not save the condition.");
+            return;
+        }
+
+        mysql_close(db);
+        response.set_content("Condition saved.", "text/plain");
+    });
+
     // Sends the card list to the browser.
     server.Get("/api/cards", [&cards](const httplib::Request&, httplib::Response& response) {
         string cardDetails = "["; // Start the JSON array.
@@ -46,7 +434,9 @@ int main() {
             cardDetails += "\"pokemon\":\""; // Add the field label and open the name's quotation marks.
             cardDetails += cards[i].pokemon; // Add the current card's name.
             cardDetails += "\""; // Close the name's quotation marks.
-            cardDetails += ",\"quantity\":"; // Separate the fields and add the quantity label.
+            cardDetails += ",\"cardId\":"; // Add the database ID label.
+            cardDetails += to_string(cards[i].cardId); // Add the card's database ID.
+            cardDetails += ",\"quantity\":"; // Add the quantity label.
             cardDetails += to_string(cards[i].quantity); // Add this cards quantity.  
             cardDetails += " "; // Add a space for formatting.
             cardDetails += "}"; // Close this cards JSON object.
@@ -68,17 +458,71 @@ int main() {
     });
 
     // Adds a card.
-    server.Post("/api/cards", [&cards](const httplib::Request& request, httplib::Response& response) {
+    server.Post("/api/cards", [&cards, password](const httplib::Request& request, httplib::Response& response) {
         string pokemonName = request.body; // Get the name of the Pokémon from the request body.
         Card newCard{}; // Create a new Card object.
         newCard.pokemon = pokemonName; // Set the Pokémon name.
         newCard.quantity = 1; // Default quantity to 1.
+
+        // Ask the MySQL library to prepare a handle for this save.
+        MYSQL* saveDb = mysql_init(nullptr);
+
+        // A null pointer means MySQL couldn't prepare the handle.
+        if (saveDb == nullptr) {
+            response.status = 500; // HTTP 500 tells the browser the server couldn't process the request.
+            response.set_content("Could not initialize MySQL.", "text/plain");
+
+            return;
+        }
+
+        // Connect to the local capstone database.
+        if (mysql_real_connect(saveDb, "127.0.0.1", "root", password,
+                            "capstone", 3306, nullptr, 0) == nullptr) {
+            cerr << "MySQL connection failed: " << mysql_error(saveDb) << '\n'; // Print the error in the terminal.
+            mysql_close(saveDb); // Release the MySQL handle.
+            response.status = 500; // Tell the browser the request failed.
+            response.set_content("Could not connect to MySQL.", "text/plain");
+            return; // Stop the Add Card handler.
+        }
+
+        string insertSql = "INSERT INTO cards (pokemon_name) VALUES (?)"; // Store the SQL for adding a card.
+
+        MYSQL_STMT* insertStmt = mysql_stmt_init(saveDb); // Create a statement handle.
+        if (insertStmt == nullptr) {
+            mysql_close(saveDb); // Close the connection.
+            response.status = 500;
+            response.set_content("Could not create the insert statement.", "text/plain");
+            return; // Stop before adding the card.
+        }
+
+        // Set up the Pokémon name for the ? in the SQL.
+        unsigned long nameLength = static_cast<unsigned long>(pokemonName.size());
+        MYSQL_BIND nameParam{};
+        nameParam.buffer_type = MYSQL_TYPE_STRING;
+        nameParam.buffer = pokemonName.data();
+        nameParam.buffer_length = nameLength;
+        nameParam.length = &nameLength;
+
+        // Prepare the SQL, bind the name, and run the INSERT.
+        if (mysql_stmt_prepare(insertStmt, insertSql.c_str(), static_cast<unsigned long>(insertSql.size())) != 0 || mysql_stmt_bind_param(insertStmt, &nameParam) != 0 || mysql_stmt_execute(insertStmt) != 0) {
+            cerr << "Could not save card: " << mysql_stmt_error(insertStmt) << '\n';
+            mysql_stmt_close(insertStmt); // Release the statement.
+            mysql_close(saveDb); // Close the connection.
+            response.status = 500;
+            response.set_content("Could not save the card.", "text/plain");
+            return; // Stop before adding the card to the list.
+        }
+
+        newCard.cardId = static_cast<int>(mysql_stmt_insert_id(insertStmt)); // Store the new card's ID.
+        mysql_stmt_close(insertStmt); // Release the statement handle.
+        mysql_close(saveDb); // Close the connection after saving.
+
         cards.push_back(newCard); // Add the new card to the inventory.
         response.set_content("Card added", "text/plain"); // Respond with a confirmation message.
     });
     
     // Updates a cards quantity.
-    server.Put("/api/cards", [&cards](const httplib::Request& request, httplib::Response& response) {
+    server.Put("/api/cards", [&cards, password](const httplib::Request& request, httplib::Response& response) {
         string ownershipData = request.body; // Get the ownership data from the request body.
         size_t separator = ownershipData.find('\n'); // Find the separator between the Pokémon name and the ownership status.
 
@@ -87,7 +531,7 @@ int main() {
             return;
         }
 
-        string pokemonName = ownershipData.substr(0, separator); // Extract the Pokémon name before the newline.
+        string cardIdText = ownershipData.substr(0, separator); // Read the card ID before the newline.
         
         string quantityText = ownershipData.substr(separator + 1); // Extract the quantity after the newline.
         
@@ -111,12 +555,60 @@ int main() {
         int quantity = stoi(quantityText); // Convert the quantity to an integer.
 
         for (int i = 0; i < cards.size(); i++) {
-            if (cards[i].pokemon == pokemonName) {
-                cards[i].quantity = quantity; // Update the card's quantity based on the quantity.
-                response.set_content("Quantity updated", "text/plain"); // Respond with a confirmation message.
-                return;
-            }
-        }
+            if (to_string(cards[i].cardId) == cardIdText) { // Find the card by its database ID.
+                // Open a connection to save the quantity.
+                MYSQL* saveDb = mysql_init(nullptr);
+                if (saveDb == nullptr) {
+                    response.status = 500;
+                    return;
+                }
+
+                // Count an unchanged quantity as a successful save.
+                if (mysql_real_connect(saveDb, "127.0.0.1", "root", password,
+                                    "capstone", 3306, nullptr, CLIENT_FOUND_ROWS) == nullptr) {
+                    cerr << "MySQL connection failed: " << mysql_error(saveDb) << '\n';
+                    mysql_close(saveDb);
+                    response.status = 500;
+                    return;
+                }
+
+                const string savedCardId = to_string(cards[i].cardId);
+                const string newQuantity = to_string(quantity);
+
+                // Use the owned condition, or reuse the sole saved condition at zero copies.
+                // A card with no saved condition starts under Unknown.
+                const string updateSql =
+                    "INSERT INTO collection (card_id, card_condition, quantity) "
+                    "SELECT " + savedCardId + ", "
+                    "COALESCE(MAX(CASE WHEN owned.quantity > 0 THEN owned.card_condition END), "
+                    "CASE WHEN COUNT(*) = 1 THEN MAX(owned.card_condition) END, 'Unknown'), "
+                    + newQuantity + " "
+                    "FROM collection AS owned "
+                    "WHERE owned.card_id = " + savedCardId + " "
+                    "HAVING COUNT(CASE WHEN owned.quantity > 0 THEN 1 END) <= 1 "
+                    "ON DUPLICATE KEY UPDATE quantity = " + newQuantity;
+
+                if (mysql_query(saveDb, updateSql.c_str()) != 0) {
+                    cerr << "Could not save quantity: " << mysql_error(saveDb) << '\n';
+                    mysql_close(saveDb);
+                    response.status = 500;
+                    return;
+                }
+
+                // Skip the save when multiple owned conditions exist.
+                if (mysql_affected_rows(saveDb) == 0) {
+                    mysql_close(saveDb);
+                    response.set_content("This card has copies in multiple conditions.", "text/plain");
+                    response.status = 409;
+                    return;
+                }
+
+                mysql_close(saveDb);
+                cards[i].quantity = quantity; // Update the quantity in memory.
+                                response.set_content("Quantity updated", "text/plain"); // Respond with a confirmation message.
+                                return;
+                            }
+                        }
 
         response.status = 404; // Not Found if the Pokémon name is not in the inventory.
 

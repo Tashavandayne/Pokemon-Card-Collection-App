@@ -64,7 +64,17 @@
     filter: grayscale(100%);
 }
 
-.ownership-checkbox:checked + .card-image {
+/* Let the card image fill the button without the default border or padding. */
+.card-details-button {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+}
+
+/* Restore color when the ownership checkbox is checked. */
+.ownership-checkbox:checked + .card-details-button .card-image {
     filter: grayscale(0%);
 }
 
