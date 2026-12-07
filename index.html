@@ -10,33 +10,61 @@
     <nav>
         <button type="button" class="button" onclick="window.location.assign('/')">Home</button>
         <button type="button" class="button" id="my-binders-button">My Binders</button> <!-- Give JavaScript an ID to find the My Binders button. -->
-        <button class="button">My Cards</button>
-        <button class="button">Pok&eacute;dex</button>
+        <button type="button" class="button" id="my-cards-button">My Cards</button> <!-- Let JavaScript open the full collection when My Cards is clicked. -->
+        <button type="button" class="button" id="sets-button">Sets</button> <!-- Open the full set catalog. -->
         <button class="login-button">Login</button>
         <button class="signup-button">Sign Up</button>
     </nav>
 
-    <ul id="binder-list"></ul> <!-- JavaScript adds one list item for each saved binder. -->
+    <!-- Let the user search for cards in the online Pokémon catalog. -->
+    <form id="catalog-search-form">
+        <label for="catalog-search">Find Pokémon cards</label>
+        <input type="search" id="catalog-search" placeholder="Try Pikachu" required>
+        <button type="submit">Search</button>
+    </form>
 
-    <h1>My Pok&eacute;mon Binder</h1>
+    <!-- JavaScript will display the matching cards here. -->
+    <div id="catalog-search-results"></div>
+
+    <!-- Let users name and create a binder from the My Binders view. -->
+    <form id="new-binder-form" hidden>
+        <label for="new-binder-name">Binder name</label>
+        <input type="text" id="new-binder-name" placeholder="e.g. Favorite Cards" maxlength="100" required>
+        <button type="submit">Create binder</button>
+        <p id="new-binder-status" role="status"></p>
+    </form>
+
+    <!-- JavaScript puts the saved binder covers here. -->
+    <ul id="binder-list"></ul>
+
+    <!-- Show new users how to find and save a card. -->
+    <section id="home-guide" aria-labelledby="home-title">
+        <h1 id="home-title">My Pokémon Collection</h1>
+
+        <ol>
+            <li>Search for a Pokémon to find its card printings.</li>
+            <li>Choose your printing, select its condition, and save it to a binder.</li>
+            <li>Open My Binders to manage a binder or My Cards to see what you own.</li>
+        </ol>
+
+        <h2 id="sets-heading">Newest Sets</h2> <!-- Show the newest sets on Home. -->
+
+        <!-- Show this filter when browsing the full set catalog. -->
+        <div id="sets-filter" class="live-filter" hidden>
+            <label for="sets-filter-input">Search sets</label>
+            <input type="search" id="sets-filter-input" placeholder="Try Hidden Fates">
+        </div>
+
+        <div id="newest-sets"></div>
+    </section>
 
     <p id="card-name"></p> <!-- Show the first cards name here using JavaScript. -->
 
-    <form id="add-card-form">
-        <label for="pokemon-name">Pok&eacute;mon Name</label>
-        <input type="text" id="pokemon-name">
-        <button type="submit">Add Card</button>        
-    </form>
-
-    <input type="search" id="card-search" placeholder="Search cards">
-     
-    <!-- Show the picker after a saved binder opens. -->
-    <form id="add-to-binder-form" hidden>
-        <label for="binder-card-picker">Card to add</label>
-        <select id="binder-card-picker" required></select>
-        <button type="submit">Add to binder</button>
-        <p id="binder-add-status" role="status"></p>
-    </form>
+    <!-- Show this filter above the owned-card grid in My Cards. -->
+    <div id="my-cards-filter" class="live-filter" hidden>
+        <label for="my-cards-filter-input">Search my cards</label>
+        <input type="search" id="my-cards-filter-input" placeholder="Try Pikachu">
+    </div>
 
     <div id="card-list"></div> <!-- Hold the card elements created by Javascript. -->
 
@@ -44,19 +72,47 @@
     <dialog id="card-details-dialog" aria-labelledby="card-details-title">
         <h2 id="card-details-title">Card Details</h2>
         <p id="card-details-name"></p>
-
-        <!-- Show the saved details for the selected card. -->
-        <p><strong>Set:</strong> <span id="card-details-set"></span></p>
+        <p><strong>Set:</strong> <span id="card-details-set"></span></p> <!-- Show the saved details for the selected card. -->
         <p><strong>Rarity:</strong> <span id="card-details-rarity"></span></p>
-        <!-- Show one condition editor for each group of owned copies. -->
-        <p><strong>Condition:</strong></p>
+        <p><strong>Condition:</strong></p> <!-- Show one condition editor for each group of owned copies. -->
         <div id="card-details-condition"></div>
         <p id="card-details-status" role="status"></p>
 
-        <!-- Close the details window and return to the binder. -->
+        <!-- Show the binder picker when previewing a card from the online catalog. -->
+        <div id="catalog-binder-controls" hidden>
+            <label for="catalog-binder-picker">Add to binder</label>
+            <select id="catalog-binder-picker">
+                <option value="">Choose a binder</option>
+            </select>
+
+            <!-- Choose the condition of the copy being added. -->
+            <label for="catalog-card-condition">Condition</label>
+            <select id="catalog-card-condition">
+                <option value="Unknown">Unknown</option>
+                <option value="Near Mint">Near Mint</option>
+                <option value="Lightly Played">Lightly Played</option>
+                <option value="Moderately Played">Moderately Played</option>
+                <option value="Heavily Played">Heavily Played</option>
+                <option value="Damaged">Damaged</option>
+            </select>
+
+            <button type="button" id="catalog-save-button">Save to binder</button> <!-- Save the selected printing to the chosen binder. -->
+        </div>
+
         <form method="dialog">
             <button type="submit">Close</button>
         </form>
+
+    </dialog>
+
+    <!-- Show the cards in the set the user clicked. -->
+    <dialog id="set-cards-dialog" aria-labelledby="set-cards-title">
+        <h2 id="set-cards-title"></h2>
+        <p id="set-cards-status" role="status"></p>
+        <form method="dialog">
+            <button type="submit">Close</button>
+        </form>
+        <ul id="set-cards-list"></ul>
     </dialog>
 
     <script src="script.js"></script> <!-- Load the JavaScript that will communicate with our C++ server. -->

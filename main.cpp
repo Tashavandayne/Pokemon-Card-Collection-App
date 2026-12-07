@@ -6,6 +6,8 @@
 
 #include "httplib.h"
 #include <mysql.h>
+#include <memory>
+#include <winhttp.h>
 
 using namespace std;
 
@@ -16,6 +18,7 @@ struct Card {
     string cardNumber;
     string version;
     int cardId = 0; // Store the card's MySQL ID.
+    string imageUrlJson = "null"; // Store the image URL as a JSON value.
 };
 
 int main() {
@@ -43,7 +46,8 @@ int main() {
 
     // Load each card's name, quantity, and ID.
     const char* loadCardsSql =
-        "SELECT c.pokemon_name, COALESCE(SUM(o.quantity), 0), c.card_id "
+        "SELECT c.pokemon_name, COALESCE(SUM(o.quantity), 0), c.card_id, "
+        "COALESCE(JSON_QUOTE(c.image_url), 'null') "
         "FROM cards AS c "
         "LEFT JOIN collection AS o ON o.card_id = c.card_id "
         "GROUP BY c.card_id, c.pokemon_name "
@@ -67,7 +71,7 @@ int main() {
 
             // Read the quantity from the second SQL column.
         int quantity = stoi(row[1]);
-        cards.push_back({row[0], quantity, "", "", "", stoi(row[2])});
+        cards.push_back({row[0], quantity, "", "", "", stoi(row[2]), row[3]});
         }
     }
 
@@ -77,6 +81,128 @@ int main() {
     cout << "Loaded " << cards.size() << " card(s) from MySQL.\n";
     
     httplib::Server server;
+
+    // Fetch JSON from the fixed TCGdex host for our catalog routes.
+    const auto fetchCatalog = [](const wstring& path, httplib::Response& response) {
+
+        // Close each Windows HTTP handle automatically when the route finishes.
+        using HttpHandle = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
+        HttpHandle session(
+            WinHttpOpen(L"Pokemon Binder", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0),
+            WinHttpCloseHandle
+        );
+
+        if (!session) {
+            response.status = 502;
+            response.set_content("Could not start the catalog connection.", "text/plain");
+            return;
+        }
+
+        WinHttpSetTimeouts(session.get(), 3000, 3000, 5000, 5000);
+
+        HttpHandle connection(
+            WinHttpConnect(session.get(), L"api.tcgdex.net", INTERNET_DEFAULT_HTTPS_PORT, 0), WinHttpCloseHandle
+        );
+        HttpHandle catalogRequest(
+            connection ? WinHttpOpenRequest(connection.get(), L"GET", path.c_str(), nullptr, 
+                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE | 
+                                            WINHTTP_FLAG_ESCAPE_DISABLE) : nullptr,
+                                            WinHttpCloseHandle
+        );
+
+        if (!catalogRequest ||
+            !WinHttpSendRequest(catalogRequest.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0, 
+            WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !WinHttpReceiveResponse(catalogRequest.get(), nullptr)) {
+
+            response.status = 502;
+            response.set_content("Could not reach TCGdex.", "text/plain");
+            return;
+        }
+
+        // Check the catalog's status before sending its response to the browser.
+        DWORD status = 0;
+        DWORD statusSize = sizeof(status);
+
+        if (!WinHttpQueryHeaders(catalogRequest.get(),
+                                 WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                 WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
+                                 WINHTTP_NO_HEADER_INDEX) || status != 200) {
+            response.status = 502;
+            response.set_content("TCGdex did not return search results.", "text/plain");
+            return;
+        }
+
+        // Read the response in chunks and return it as JSON.
+        string body;
+        char buffer[4096];
+        while (true) {
+            DWORD bytesRead = 0;
+            if (!WinHttpReadData(catalogRequest.get(), buffer, sizeof(buffer), &bytesRead) ||
+                body.size() + bytesRead > 2 * 1024 * 1024) {
+                response.status = 502;
+                response.set_content("Could not read the catalog response.", "text/plain");
+                return;
+            }
+            if (bytesRead == 0) {
+                break;
+            }
+            body.append(buffer, bytesRead);
+        }
+
+        response.set_content(body, "application/json");
+    };
+
+    // Search for cards by name.
+    server.Get("/api/catalog/search", [fetchCatalog](const httplib::Request& request, httplib::Response& response) {
+        const string name = request.get_param_value("name");
+        if (name.empty() || name.size() > 100) {
+            response.status = 400;
+            response.set_content("Enter a card name up to 100 bytes.", "text/plain");
+            return;
+        }
+
+        const string encodedName = httplib::encode_uri_component(name);
+        fetchCatalog(L"/v2/en/cards?name=" + wstring(encodedName.begin(), encodedName.end()), response);
+    });
+
+    // Load details for one TCGdex printing through our server.
+    server.Get("/api/catalog/card", [fetchCatalog](const httplib::Request& request, httplib::Response& response) {
+        const string cardId = request.get_param_value("id");
+        const string allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_";
+
+        // Only allow card ID characters in the catalog path.
+        if (cardId.empty() || cardId.size() > 100 ||
+            cardId == "." || cardId == ".." ||
+            cardId.find_first_not_of(allowed) != string::npos) {
+            response.status = 400;
+            response.set_content("Invalid card ID.", "text/plain");
+            return;
+        }
+
+        fetchCatalog(L"/v2/en/cards/" + wstring(cardId.begin(), cardId.end()), response);
+    });
+
+    // Load English sets in release order, with the newest first.
+    server.Get("/api/catalog/sets", [fetchCatalog](const httplib::Request&, httplib::Response& response) {
+        fetchCatalog(L"/v2/en/sets?sort:field=releaseDate&sort:order=DESC", response);
+    });
+
+    // Load the card list for one set using its TCGdex ID.
+    server.Get("/api/catalog/set", [fetchCatalog](const httplib::Request& request, httplib::Response& response) {
+        const string setId = request.get_param_value("id");
+
+        // Accept only the characters used in set IDs before building the URL.
+        if (setId.empty() || setId.size() > 100 ||
+            setId == "." || setId == ".." ||
+            setId.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_") != string::npos) {
+            response.status = 400;
+            response.set_content("Invalid set ID.", "text/plain");
+            return;
+        }
+
+        fetchCatalog(L"/v2/en/sets/" + wstring(setId.begin(), setId.end()), response);
+    });
 
     // Serve the index.html file when the root URL is accessed
     server.Get("/", [](const httplib::Request&, httplib::Response& response) {
@@ -88,6 +214,97 @@ int main() {
     });
 
     server.set_mount_point("/images", "./images"); // Serve image files from the local images folder.
+
+    // Mark a printing as unowned while keeping its binder links.
+    server.Put("/api/collection/mark-unowned", [password](const httplib::Request& request, httplib::Response& response) {
+        const string cardId = request.get_param_value("tcgdexId");
+
+        // Accept only letters, numbers, dots, hyphens, and underscores.
+        const string allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_";
+        if (cardId.empty() || cardId.size() > 100 ||
+            cardId.find_first_not_of(allowed) != string::npos) {
+            response.status = 400;
+            response.set_content("Invalid card ID.", "text/plain");
+            return;
+        }
+
+        MYSQL* db = mysql_init(nullptr);
+        if (!db) {
+            response.status = 500;
+            response.set_content("Could not initialize MySQL.", "text/plain");
+            return;
+        }
+
+        if (!mysql_real_connect(db, "127.0.0.1", "root", password,
+                                "capstone", 3306, nullptr, 0)) {
+            mysql_close(db);
+            response.status = 500;
+            response.set_content("Could not connect to MySQL.", "text/plain");
+            return;
+        }
+
+        // Clear the owned quantity for every condition of this printing.
+        const string sql =
+            "UPDATE collection AS owned "
+            "JOIN cards AS c ON c.card_id = owned.card_id "
+            "SET owned.quantity = 0 "
+            "WHERE c.tcgdex_id = '" + cardId + "'";
+
+        if (mysql_query(db, sql.c_str()) != 0) {
+            cerr << "Could not clear card ownership: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            response.set_content("Could not mark the card as unowned.", "text/plain");
+            return;
+        }
+
+        mysql_close(db);
+        response.set_content("Card marked as unowned.", "text/plain");
+    });
+
+    // Return the TCGdex IDs of printings with at least one owned copy.
+    server.Get("/api/collection/owned-ids", [password](const httplib::Request&, httplib::Response& response) {
+        MYSQL* db = mysql_init(nullptr);
+        if (!db) {
+            response.status = 500;
+            response.set_content("Could not initialize MySQL.", "text/plain");
+            return;
+        }
+
+        if (!mysql_real_connect(db, "127.0.0.1", "root", password,
+                                "capstone", 3306, nullptr, 0)) {
+            mysql_close(db);
+            response.status = 500;
+            response.set_content("Could not connect to MySQL.", "text/plain");
+            return;
+        }
+
+        // EXISTS counts a printing once even if it has several condition rows.
+        const char* sql =
+            "SELECT COALESCE(JSON_ARRAYAGG(c.tcgdex_id), JSON_ARRAY()) "
+            "FROM cards AS c "
+            "WHERE c.tcgdex_id IS NOT NULL AND EXISTS ("
+            "    SELECT 1 FROM collection AS o "
+            "    WHERE o.card_id = c.card_id AND o.quantity > 0"
+            ")";
+
+        MYSQL_RES* result = nullptr;
+        if (mysql_query(db, sql) == 0) {
+            result = mysql_store_result(db);
+        }
+
+        if (result) {
+            MYSQL_ROW row = mysql_fetch_row(result);
+            response.set_content(row && row[0] ? row[0] : "[]", "application/json");
+            mysql_free_result(result);
+        } else {
+            cerr << "Could not load owned card IDs: " << mysql_error(db) << '\n';
+            response.status = 500;
+            response.set_content("Could not load owned cards.", "text/plain");
+        }
+
+        mysql_close(db);
+    });
 
     // Run this code when the browser requests GET /api/binders.
     // Capture password so the handler can use the app's MySQL credentials.
@@ -145,6 +362,77 @@ int main() {
         mysql_close(db);
     });
 
+    // Create a new binder with the name entered by the user.
+    server.Post("/api/binders", [password](const httplib::Request& request, httplib::Response& response) {
+        string name = request.get_param_value("name");
+        const auto first = name.find_first_not_of(" \t\r\n");
+
+        if (first == string::npos) {
+            response.status = 400;
+            response.set_content("Enter a binder name.", "text/plain");
+            return;
+        }
+
+        // Trim whitespace before checking the length and saving the name.
+        name = name.substr(first, name.find_last_not_of(" \t\r\n") - first + 1);
+        if (name.size() > 100) {
+            response.status = 400;
+            response.set_content("Binder names can be up to 100 bytes.", "text/plain");
+            return;
+        }
+
+        MYSQL* db = mysql_init(nullptr);
+        if (!db) {
+            response.status = 500;
+            response.set_content("Could not initialize MySQL.", "text/plain");
+            return;
+        }
+
+        mysql_options(db, MYSQL_SET_CHARSET_NAME, "utf8mb4");
+        if (!mysql_real_connect(db, "127.0.0.1", "root", password,
+                                "capstone", 3306, nullptr, 0)) {
+            cerr << "Could not connect to create binder: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            response.set_content("Could not connect to MySQL.", "text/plain");
+            return;
+        }
+
+        // Pass the binder name as data so punctuation works in names.
+        const string sql = "INSERT INTO binders (binder_name) VALUES (?)";
+        MYSQL_STMT* statement = mysql_stmt_init(db);
+        unsigned long nameLength = static_cast<unsigned long>(name.size());
+        MYSQL_BIND parameter = {};
+        parameter.buffer_type = MYSQL_TYPE_STRING;
+        parameter.buffer = name.data();
+        parameter.buffer_length = nameLength;
+        parameter.length = &nameLength;
+
+        const bool created = statement &&
+            mysql_stmt_prepare(statement, sql.c_str(), static_cast<unsigned long>(sql.size())) == 0 &&
+            mysql_stmt_bind_param(statement, &parameter) == 0 &&
+            mysql_stmt_execute(statement) == 0;
+
+        if (!created) {
+            cerr << "Could not create binder: "
+                 << (statement ? mysql_stmt_error(statement) : mysql_error(db)) << '\n';
+        }
+
+        if (statement) {
+            mysql_stmt_close(statement);
+        }
+        mysql_close(db);
+
+        if (!created) {
+            response.status = 500;
+            response.set_content("Could not create the binder.", "text/plain");
+            return;
+        }
+
+        response.status = 201;
+        response.set_content("Binder created.", "text/plain");
+    });
+
     // Load the cards linked to the selected binder.
     server.Get(R"(/api/binders/([0-9]+)/cards)", [password](const httplib::Request& request, httplib::Response& response) {
         
@@ -169,6 +457,7 @@ int main() {
             "SELECT COALESCE("
             "JSON_ARRAYAGG(JSON_OBJECT("
             "'cardId', c.card_id, 'pokemon', c.pokemon_name, "
+            "'imageUrl', c.image_url, " // Include the saved image URL in the binder grid.
             "'quantity', COALESCE(("
             "SELECT SUM(o.quantity) FROM capstone.collection AS o "
             "WHERE o.card_id = c.card_id"
@@ -305,6 +594,7 @@ int main() {
         const string sql =
             "SELECT JSON_OBJECT("
             "'cardId', c.card_id, 'pokemon', c.pokemon_name, "
+            "'imageUrl', c.image_url, " // Send the saved image URL to the binder grid.
             "'setName', c.set_name, 'rarity', c.rarity, "
             "'conditions', COALESCE(("
             "SELECT JSON_ARRAYAGG(JSON_OBJECT("
@@ -424,37 +714,147 @@ int main() {
         response.set_content("Condition saved.", "text/plain");
     });
 
-    // Sends the card list to the browser.
-    server.Get("/api/cards", [&cards](const httplib::Request&, httplib::Response& response) {
-        string cardDetails = "["; // Start the JSON array.
-
-        // Loop through the cards and build a JSON object for each one.
-        for (int i = 0; i < cards.size(); i++) {
-            cardDetails += "{"; // Start a JSON object for this card.
-            cardDetails += "\"pokemon\":\""; // Add the field label and open the name's quotation marks.
-            cardDetails += cards[i].pokemon; // Add the current card's name.
-            cardDetails += "\""; // Close the name's quotation marks.
-            cardDetails += ",\"cardId\":"; // Add the database ID label.
-            cardDetails += to_string(cards[i].cardId); // Add the card's database ID.
-            cardDetails += ",\"quantity\":"; // Add the quantity label.
-            cardDetails += to_string(cards[i].quantity); // Add this cards quantity.  
-            cardDetails += " "; // Add a space for formatting.
-            cardDetails += "}"; // Close this cards JSON object.
-
-            if (i + 1 < cards.size()) {
-                cardDetails += ","; // Add a comma to separate this card from the next one.
-            }
-
-            cardDetails += "\n"; // Add a newline for formatting. 
+    // Read the current card list from MySQL for My Cards and the binder picker.
+    server.Get("/api/cards", [password](const httplib::Request&, httplib::Response& response) {
+        MYSQL* db = mysql_init(nullptr);
+        if (!db) {
+            response.status = 500;
+            response.set_content("Could not initialize MySQL.", "text/plain");
+            return;
         }
-        cardDetails += "]"; // Close the JSON array.
 
-        response.set_content(cardDetails, "application/json"); // Send the accumulated card details.
-    });    
+        if (!mysql_real_connect(db, "127.0.0.1", "root", password,
+                                "capstone", 3306, nullptr, 0)) {
+            cerr << "Could not connect to load cards: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            response.set_content("Could not load cards.", "text/plain");
+            return;
+        }
+
+        // Let MySQL encode each card as JSON and sum its copies across conditions.
+        const char* sql =
+            "SELECT JSON_OBJECT('cardId', c.card_id, 'pokemon', c.pokemon_name, "
+            "'imageUrl', c.image_url, 'quantity', COALESCE(("
+            "SELECT SUM(o.quantity) FROM collection AS o WHERE o.card_id = c.card_id"
+            "), 0)) "
+            "FROM cards AS c ORDER BY c.card_id";
+
+        MYSQL_RES* result = mysql_query(db, sql) == 0 ? mysql_store_result(db) : nullptr;
+        if (!result) {
+            cerr << "Could not read cards: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            response.set_content("Could not load cards.", "text/plain");
+            return;
+        }
+
+        // Join the JSON rows into one array for the browser.
+        string cardDetails = "[";
+        while (MYSQL_ROW row = mysql_fetch_row(result)) {
+            if (cardDetails.size() > 1) {
+                cardDetails += ",";
+            }
+            cardDetails += row[0];
+        }
+        cardDetails += "]";
+
+        mysql_free_result(result);
+        mysql_close(db);
+        response.set_content(cardDetails, "application/json");
+    });
 
     // Serve the JavaScript file when the browser requests it.
     server.Get("/script.js", [](const httplib::Request&, httplib::Response& response) {
         response.set_file_content("script.js", "text/javascript");
+    });
+
+    // Import a card from TCGdex and link it to the selected binder.
+    server.Post("/api/binders/import-card", [password](const httplib::Request& request, httplib::Response& response) {
+        // Read the values in the same order as the MySQL procedure parameters.
+        string values[] = {
+            request.get_param_value("binderId"),
+            request.get_param_value("tcgdexId"),
+            request.get_param_value("name"),
+            request.get_param_value("setName"),
+            request.get_param_value("cardNumber"),
+            request.get_param_value("rarity"),
+            request.get_param_value("imageUrl"),
+            request.get_param_value("condition")
+        };
+
+        // Accept the same conditions offered in the pop-up.
+        const string& condition = values[7];
+        if (condition != "Keep existing" && condition != "Unknown" && condition != "Near Mint" &&
+            condition != "Lightly Played" && condition != "Moderately Played" &&
+            condition != "Heavily Played" && condition != "Damaged") {
+
+            response.status = 400;
+            response.set_content("Choose a valid card condition.", "text/plain");
+            return;
+        }
+
+        const string& binderId = values[0];
+        if (binderId.empty() || binderId.size() > 10 ||
+            binderId.find_first_not_of("0123456789") != string::npos ||
+            stoll(binderId) > 2147483647 || // Binder ID 0 saves ownership without creating a binder link.
+            values[1].empty() || values[2].empty()) {
+
+            response.status = 400;
+            response.set_content("A valid binder, card ID, and card name are required.", "text/plain");
+            return;
+        }
+
+        // Open a MySQL connection for this save request.
+        MYSQL* db = mysql_init(nullptr);
+        if (!db) {
+            response.status = 500;
+            response.set_content("Could not initialize MySQL.", "text/plain");
+            return;
+        }
+
+        mysql_options(db, MYSQL_SET_CHARSET_NAME, "utf8mb4");
+        if (!mysql_real_connect(db, "127.0.0.1", "root", password, "capstone", 3306, nullptr, 0)) {
+            cerr << "Could not connect for card import: " << mysql_error(db) << '\n';
+            mysql_close(db);
+            response.status = 500;
+            response.set_content("Could not connect to MySQL.", "text/plain");
+            return;
+        }
+
+        // Use placeholders to pass the values to MySQL as data.
+        const string sql = "CALL import_card_to_binder(?, ?, ?, ?, ?, ?, ?, ?)";
+        MYSQL_STMT* statement = mysql_stmt_init(db);
+        MYSQL_BIND parameters[8] = {};
+        unsigned long lengths[8] = {};
+
+        for (int index = 0; index < 8; ++index) {
+            lengths[index] = static_cast<unsigned long>(values[index].size());
+            parameters[index].buffer_type = MYSQL_TYPE_STRING;
+            parameters[index].buffer = values[index].data();
+            parameters[index].buffer_length = lengths[index];
+            parameters[index].length = &lengths[index];
+        }
+
+        const bool saved = statement && mysql_stmt_prepare(statement, sql.c_str(), static_cast<unsigned long>(sql.size())) == 0 && mysql_stmt_bind_param(statement, parameters) == 0 && mysql_stmt_execute(statement) == 0;
+
+        if (!saved) {
+            cerr << "Card import failed: "
+                 << (statement ? mysql_stmt_error(statement) : mysql_error(db)) << '\n';
+        }
+
+        if (statement) {
+            mysql_stmt_close(statement);
+        }
+        mysql_close(db);
+
+        if (!saved) {
+            response.status = 500;
+            response.set_content("Could not save the card to the binder.", "text/plain");
+            return;
+        }
+
+        response.set_content("Card saved to binder.", "text/plain");
     });
 
     // Adds a card.
@@ -554,63 +954,72 @@ int main() {
 
         int quantity = stoi(quantityText); // Convert the quantity to an integer.
 
-        for (int i = 0; i < cards.size(); i++) {
-            if (to_string(cards[i].cardId) == cardIdText) { // Find the card by its database ID.
-                // Open a connection to save the quantity.
-                MYSQL* saveDb = mysql_init(nullptr);
-                if (saveDb == nullptr) {
-                    response.status = 500;
-                    return;
-                }
+        // Validate the card ID before using it in the MySQL query.
+        if (cardIdText.empty() || cardIdText.size() > 10 ||
+            cardIdText.find_first_not_of("0123456789") != string::npos) {
+            response.status = 400;
+            response.set_content("Invalid card ID.", "text/plain");
+            return;
+        }
 
-                // Count an unchanged quantity as a successful save.
-                if (mysql_real_connect(saveDb, "127.0.0.1", "root", password,
-                                    "capstone", 3306, nullptr, CLIENT_FOUND_ROWS) == nullptr) {
-                    cerr << "MySQL connection failed: " << mysql_error(saveDb) << '\n';
-                    mysql_close(saveDb);
-                    response.status = 500;
-                    return;
-                }
+            // Open a connection to save the quantity.
+            MYSQL* saveDb = mysql_init(nullptr);
 
-                const string savedCardId = to_string(cards[i].cardId);
-                const string newQuantity = to_string(quantity);
+            if (saveDb == nullptr) {
+                response.status = 500;
+                return;
+            }
 
-                // Use the owned condition, or reuse the sole saved condition at zero copies.
-                // A card with no saved condition starts under Unknown.
-                const string updateSql =
-                    "INSERT INTO collection (card_id, card_condition, quantity) "
-                    "SELECT " + savedCardId + ", "
-                    "COALESCE(MAX(CASE WHEN owned.quantity > 0 THEN owned.card_condition END), "
-                    "CASE WHEN COUNT(*) = 1 THEN MAX(owned.card_condition) END, 'Unknown'), "
-                    + newQuantity + " "
-                    "FROM collection AS owned "
-                    "WHERE owned.card_id = " + savedCardId + " "
-                    "HAVING COUNT(CASE WHEN owned.quantity > 0 THEN 1 END) <= 1 "
-                    "ON DUPLICATE KEY UPDATE quantity = " + newQuantity;
-
-                if (mysql_query(saveDb, updateSql.c_str()) != 0) {
-                    cerr << "Could not save quantity: " << mysql_error(saveDb) << '\n';
-                    mysql_close(saveDb);
-                    response.status = 500;
-                    return;
-                }
-
-                // Skip the save when multiple owned conditions exist.
-                if (mysql_affected_rows(saveDb) == 0) {
-                    mysql_close(saveDb);
-                    response.set_content("This card has copies in multiple conditions.", "text/plain");
-                    response.status = 409;
-                    return;
-                }
-
+            // Count an unchanged quantity as a successful save.
+            if (mysql_real_connect(saveDb, "127.0.0.1", "root", password, "capstone", 3306, nullptr, CLIENT_FOUND_ROWS) == nullptr) {
+                cerr << "MySQL connection failed: " << mysql_error(saveDb) << '\n';
                 mysql_close(saveDb);
-                cards[i].quantity = quantity; // Update the quantity in memory.
-                                response.set_content("Quantity updated", "text/plain"); // Respond with a confirmation message.
-                                return;
-                            }
-                        }
+                response.status = 500;
+                return;
+            }
 
-        response.status = 404; // Not Found if the Pokémon name is not in the inventory.
+            const string savedCardId = cardIdText;
+            const string newQuantity = to_string(quantity);
+
+             // Use the owned condition, or reuse the sole saved condition at zero copies.
+            // A card with no saved condition starts under Unknown.
+            const string updateSql =
+                "INSERT INTO collection (card_id, card_condition, quantity) "
+                "SELECT " + savedCardId + ", "
+                "COALESCE(MAX(CASE WHEN owned.quantity > 0 THEN owned.card_condition END), "
+                "CASE WHEN COUNT(*) = 1 THEN MAX(owned.card_condition) END, 'Unknown'), "
+                + newQuantity + " "
+                "FROM collection AS owned "
+                "WHERE owned.card_id = " + savedCardId + " "
+                "HAVING COUNT(CASE WHEN owned.quantity > 0 THEN 1 END) <= 1 "
+                "ON DUPLICATE KEY UPDATE quantity = " + newQuantity;
+
+            if (mysql_query(saveDb, updateSql.c_str()) != 0) {
+                cerr << "Could not save quantity: " << mysql_error(saveDb) << '\n';
+                mysql_close(saveDb);
+                response.status = 500;
+                return;
+            }
+
+            // Skip the save when multiple owned conditions exist.
+            if (mysql_affected_rows(saveDb) == 0) {
+                mysql_close(saveDb);
+                response.set_content("This card has copies in multiple conditions.", "text/plain");
+                response.status = 409;
+                return;
+            }
+
+            mysql_close(saveDb);
+
+            // Update the Home list if this card is already loaded there.
+            for (Card& card : cards) {
+                if (to_string(card.cardId) == savedCardId) {
+                    card.quantity = quantity;
+                    break;
+                }
+            }
+
+            response.set_content("Quantity updated", "text/plain");
 
     });
 

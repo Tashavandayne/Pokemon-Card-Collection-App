@@ -15,7 +15,12 @@ CREATE TABLE cards (
     set_name VARCHAR(100),
     card_number VARCHAR(100),
     version VARCHAR(50),
-    rarity VARCHAR(50)
+    rarity VARCHAR(50),
+
+    -- Store the printing ID and artwork URL for cards imported from TCGdex.
+    tcgdex_id VARCHAR(100) NULL,
+    image_url VARCHAR(512) NULL,
+    CONSTRAINT uq_cards_tcgdex_id UNIQUE (tcgdex_id)
 ) ENGINE=InnoDB;
 
 -- Store owned quantities by card and condition.
@@ -90,10 +95,4 @@ SELECT card_id, 'Unknown',
        END
 FROM cards
 WHERE pokemon_name IN ('Pikachu', 'Charizard', 'Jigglypuff');
-
-
-
-
-
-
 

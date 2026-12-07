@@ -1,10 +1,16 @@
-console.log("JavaScript is connected"); // tester
 
 const myBindersButton = document.getElementById("my-binders-button");
 const binderList = document.getElementById("binder-list");
+const newBinderForm = document.getElementById("new-binder-form");
 
-// Let the navigation button load the list without changing the open binder.
+// Clear the online search so the binder covers are visible right away.
 myBindersButton.addEventListener("click", function() {
+    const searchInput = document.getElementById("catalog-search");
+    searchInput.value = "";
+    searchInput.dispatchEvent(new Event("input"));
+    document.getElementById("my-cards-filter").hidden = true;
+    newBinderForm.hidden = false; // Show the binder name field and create button.
+    document.getElementById("home-guide").hidden = true; // Hide Home directions when leaving Home.
     loadBinders();
 });
 
@@ -33,6 +39,11 @@ async function loadBinders(openFirst = false) {
 
             // Load the cards for the binder the user selected.
             binderButton.addEventListener("click", async function() {
+                // Clear the online search so the selected binder's grid can show.
+                const searchInput = document.getElementById("catalog-search");
+                searchInput.value = "";
+                searchInput.dispatchEvent(new Event("input"));
+
                 try {
                     // Use the selected binder's ID to request its saved cards.
                     const response = await fetch(`/api/binders/${binder.binderId}/cards`);
@@ -45,65 +56,6 @@ async function loadBinders(openFirst = false) {
                     // Read the selected binder's cards and display them in the grid.
                     const binderCards = await response.json();
                     renderCards(binderCards, binder.binderId);
-
-                    const addForm = document.getElementById("add-to-binder-form");
-                    const picker = document.getElementById("binder-card-picker");
-                    const addButton = addForm.querySelector("button");
-                    const status = document.getElementById("binder-add-status");
-
-                    // Fetch the catalog and list the cards missing from this binder.
-                    addForm.hidden = false;
-                    picker.replaceChildren();
-                    addButton.disabled = true;
-                    status.textContent = "Loading available cards…";
-
-                    const catalogResponse = await fetch("/api/cards");
-                    if (!catalogResponse.ok) {
-                        status.textContent = "Could not load available cards.";
-                        return;
-                    }
-
-                    const catalogCards = await catalogResponse.json();
-                    const binderCardIds = new Set(binderCards.map(card => card.cardId));
-
-                    for (const card of catalogCards) {
-                        if (!binderCardIds.has(card.cardId)) {
-                            const option = document.createElement("option");
-                            option.value = card.cardId;
-                            option.textContent = card.pokemon;
-                            picker.appendChild(option);
-                        }
-                    }
-
-                    addButton.disabled = picker.options.length === 0;
-                    status.textContent = addButton.disabled ? "All catalog cards are already in this binder." : "";
-
-                    // Save the selected card's link to this binder.
-                    addForm.onsubmit = async function(event) {
-                        event.preventDefault();
-                        if (!picker.value || addButton.disabled) {
-                            return;
-                        }
-
-                        const cardId = picker.value;
-                        addButton.disabled = true;
-                        status.textContent = "Adding card…";
-
-                        try {
-                            const addResponse = await fetch( `/api/binders/${binder.binderId}/cards/${cardId}`, { method: "PUT" }
-                            );
-
-                            if (!addResponse.ok) {
-                                throw new Error(`Could not add the card (HTTP ${addResponse.status}).`);
-                            }
-
-                            // Reload the binder grid and picker from the server.
-                            binderButton.click();
-                        } catch (error) {
-                            status.textContent = error.message;
-                            addButton.disabled = false;
-                        }
-                    };
                 } catch (error) {
                     // Show the error in the browser console.
                     console.error(error.message);
@@ -124,65 +76,36 @@ async function loadBinders(openFirst = false) {
     }
 }
 
-const addCardForm = document.getElementById("add-card-form");
+// Load the full collection and display it in the existing card grid.
+async function loadMyCards(ownedOnly = false) {
+    try {
+        const response = await fetch("/api/cards");
 
-// Add an event listener to the form submission to handle adding a new card.
-addCardForm.addEventListener("submit", function(event) {
-    event.preventDefault(); // Keep the form submission from reloading the page.
-    const pokemonNameInput = document.getElementById("pokemon-name"); // Get the input field for the Pokémon name.
-    const pokemonName = pokemonNameInput.value.trim(); // Get the value entered by the user and delete any leading/trailing whitespace.
-    
-    if (pokemonName === "") {
-        alert("Please enter a Pokémon name."); // Alert the user if they didn't enter a name.
-        return; // Stop the function from continuing if no name was entered.
-    }
-
-    // Send the entered Pokémon name to the server using a POST request.
-    fetch("/api/cards", {
-        method: "POST", // Use the POST method to send data to the server.
-        body: pokemonName // Send the Pokémon name as the body of the request.
-    }).then(function(response) {
         if (!response.ok) {
-            throw new Error("The card could not be added."); // Throw an error if the server response is not OK.    
+            throw new Error("Could not load My Cards.");
         }
 
-        window.location.reload(); // Reload the page to show the updated card list after adding a new card.
-    }).catch(function(error) {
-        alert(error.message); // Alert the user if there was an error adding the card.
-    });
+        const cards = await response.json();
+        const visibleCards = ownedOnly ? cards.filter(card => card.quantity > 0) : cards; // My Cards shows printings with at least one owned copy.
+        renderCards(visibleCards);
+        filterMyCards();
 
-    console.log("pokemonName", pokemonName); // Display the entered Pokémon name in the console.
+    } catch (error) {
+        alert(error.message);
+    }
+}
 
-});
+// Clear the search and binder controls before opening the full collection.
+document.getElementById("my-cards-button").addEventListener("click", function() {
+    document.getElementById("my-cards-filter").hidden = false;
+    newBinderForm.hidden = true; // Hide the binder form when leaving My Binders.
+    document.getElementById("home-guide").hidden = true; // Hide the Home panel and newest sets when opening My Cards.
+    const searchInput = document.getElementById("catalog-search");
+    searchInput.value = "";
+    searchInput.dispatchEvent(new Event("input"));
 
-// Request the card inventory from our C++ server.
-fetch("/api/cards").then(function(response) {
-    console.log("The response arrived!"); // tester
-    return response.json(); // Parse the response as JSON.
-}).then(function(cards) {
-    console.log(cards); // Display the parsed card array in the console.
-
-    const cardList = document.getElementById("card-list"); // Get the HTML element where we want to display the card elements.
-
-    const cardSearch = document.getElementById("card-search"); // Get the search input element.
-
-    cardSearch.addEventListener("input", function() {
-        const searchText = cardSearch.value.toLowerCase(); // Get the search text and convert it to lowercase for case-insensitive matching.
-        const cardSlots = cardList.querySelectorAll(".card-slot"); // Get all the card slot elements.
-
-        for (let j = 0; j < cardSlots.length; j++) {
-            const matches = cardSlots[j].dataset.pokemon.includes(searchText); // Check if the card's name includes the search text.
-
-            if (matches) {
-                cardSlots[j].style.display = "block"; // Show the card slot if it matches the search text.
-            } else {
-                cardSlots[j].style.display = "none"; // Hide the card slot if it doesn't match the search text.
-            }
-        }
-    });
-
-    // Show the full inventory when Home loads.
-    renderCards(cards);
+    binderList.replaceChildren();
+    loadMyCards(true);
 });
 
 // Display the cards returned by either the inventory or the selected binder.
@@ -201,7 +124,8 @@ function renderCards(cards, binderId = null) {
             cardImage.classList.add("missing-image"); // Add a class to the image element if the image file is missing.
         });
 
-        cardImage.src = "images/" + cards[i].pokemon + ".png"; // Set the image file to display.
+        // Use the saved online image when available, or the local image for older cards.
+        cardImage.src = cards[i].imageUrl || "images/" + cards[i].pokemon + ".png";
         cardImage.alt = cards[i].pokemon; // Set the alt text for the image to the card's name.
         cardImage.className = "card-image"; // Apply the card image styling.
 
@@ -429,8 +353,518 @@ function renderCards(cards, binderId = null) {
             });
         });
 
+        }
     }
 
-    // Apply the current search text to the newly displayed cards.
-    document.getElementById("card-search").dispatchEvent(new Event("input"));
+    // Find the online search form, its text box, and the results area.
+    const catalogSearchForm = document.getElementById("catalog-search-form");
+    const catalogSearchInput = document.getElementById("catalog-search");
+    const catalogSearchResults = document.getElementById("catalog-search-results");
+
+    // Clear the online results and restore the saved grid when the search box is empty.
+    catalogSearchInput.addEventListener("input", function() {
+        if (catalogSearchInput.value.trim() === "") {
+            catalogSearchResults.replaceChildren();
+        }
+    });
+
+    catalogSearchForm.addEventListener("submit", async function(event) {
+        event.preventDefault(); // Keep the page from refreshing when Search is clicked.
+
+        const name = catalogSearchInput.value.trim();
+        if (name === "") {
+            catalogSearchResults.textContent = "Enter a Pokémon name.";
+            return;
+        }
+
+        // Encode the name so spaces and special characters work in the URL.
+        const searchUrl = "/api/catalog/search?name=" + encodeURIComponent(name);
+        catalogSearchResults.textContent = "Searching…";
+
+        try {
+            // Ask the online catalog for matching cards.
+            const response = await fetch(searchUrl);
+            if (!response.ok) {
+                throw new Error("Search failed with status " + response.status);
+            }
+
+            // Read the results and show up to five printings with their card IDs.
+            const cards = await response.json();
+            // Clear the "Searching…" message before showing the results.
+            catalogSearchResults.textContent = "";
+
+            if (cards.length === 0) {
+                catalogSearchResults.textContent = "No matching cards found.";
+                return;
+            }
+
+            const ownership = await fetch("/api/collection/owned-ids", { cache: "no-store" });
+            if (!ownership.ok) {
+                throw new Error("Could not load collection ownership.");
+            }
+            const ownedIds = new Set(await ownership.json());
+            if (catalogSearchInput.value.trim() !== name) {
+                return;
+            }
+            catalogSearchResults.replaceChildren();
+
+            for (const card of cards) {
+                const tile = document.createElement("div");
+                const choose = document.createElement("button");
+                choose.type = "button";
+                choose.textContent = "Choose card";
+                choose.addEventListener("click", function() {
+                    openCatalogCard(card, function() {
+                        catalogSearchForm.requestSubmit();
+                    }, ownedIds.has(card.id));
+                });
+
+                if (card.image) {
+                    const image = document.createElement("img");
+                    image.src = `${card.image}/low.webp`;
+                    image.alt = card.name;
+                    image.loading = "lazy";
+                    image.addEventListener("error", function() { image.remove(); });
+                    image.addEventListener("click", function() { choose.click(); });
+                    tile.appendChild(image);
+                }
+
+                const label = document.createElement("span");
+                label.textContent = `${card.name} (${card.id})`;
+                tile.append(label, choose);
+
+                // Look up the printing's set and rarity before saving it from search.
+                const status = document.createElement("small");
+                status.setAttribute("role", "status");
+                tile.appendChild(status);
+                addCardOwnershipControl(tile, card, ownedIds, async function() {
+                    const response = await fetch(`/api/catalog/card?id=${encodeURIComponent(card.id)}`);
+                    if (!response.ok) {
+                        throw new Error("Could not load the card details.");
+                    }
+                    const details = await response.json();
+                    return {
+                        setName: details.set?.name ?? "",
+                        cardNumber: details.localId ?? "",
+                        rarity: details.rarity ?? ""
+                    };
+                }, function() {
+                    status.textContent = "";
+                }, function(message) {
+                    status.textContent = message;
+                });
+
+                catalogSearchResults.appendChild(tile);
+            }
+
+        } catch (error) {
+            // Show the user a message and log the error for troubleshooting.
+            catalogSearchResults.textContent = "Could not search the online catalog.";
+            console.error(error);
+        }
+    });
+
+// Load six sets for Home or more when browsing the catalog.
+async function loadNewestSets(limit = 6) {
+    const newestSets = document.getElementById("newest-sets");
+    newestSets.textContent = "Loading newest sets…";
+
+    try {
+        const response = await fetch("/api/catalog/sets");
+        if (!response.ok) {
+            throw new Error("Could not load the newest sets.");
+        }
+
+        const sets = await response.json();
+        newestSets.replaceChildren();
+
+        // Keep the newest-first order returned by the server.
+        for (const set of sets.slice(0, limit)) {
+            // Use a button so the set can be opened with a mouse or keyboard.
+            const tile = document.createElement("button");
+            tile.type = "button";
+
+            tile.addEventListener("click", function() {
+                openSetCards(set);
+            });
+
+            // Show the set logo when the catalog provides one.
+            if (set.logo) {
+                const logo = document.createElement("img");
+                logo.src = `${set.logo}.webp`;
+                logo.alt = "";
+                logo.addEventListener("error", function() {
+                    logo.remove();
+                });
+                tile.appendChild(logo);
+            }
+
+            const title = document.createElement("strong");
+            title.textContent = set.name;
+            tile.appendChild(title);
+
+            const count = document.createElement("span");
+            count.textContent = `${set.cardCount.total} cards in set`;
+            tile.appendChild(count);
+
+            newestSets.appendChild(tile);
+        }
+        filterSets();
+    } catch (error) {
+        newestSets.textContent = error.message;
+    }
 }
+
+// Open the full set list and clear any previously opened binder or search.
+document.getElementById("sets-button").addEventListener("click", function() {
+    document.getElementById("my-cards-filter").hidden = true;
+    document.getElementById("sets-filter").hidden = false;
+    newBinderForm.hidden = true; // Hide the binder form when leaving My Binders.
+    const searchInput = document.getElementById("catalog-search");
+    searchInput.value = "";
+    searchInput.dispatchEvent(new Event("input"));
+
+    binderList.replaceChildren();
+    document.getElementById("card-list").replaceChildren();
+
+    document.getElementById("home-guide").hidden = false;
+    document.getElementById("home-guide").querySelector("ol").hidden = true;
+    document.getElementById("sets-heading").textContent = "Browse Sets";
+
+    loadNewestSets(Infinity); // An unlimited slice displays all the sets returned by the server.
+});
+
+loadNewestSets();
+
+// Display the cards in the selected set.
+async function openSetCards(set) {
+    const dialog = document.getElementById("set-cards-dialog");
+    const title = document.getElementById("set-cards-title");
+    const status = document.getElementById("set-cards-status");
+    const list = document.getElementById("set-cards-list");
+
+    title.textContent = set.name;
+    list.replaceChildren();
+    status.textContent = "Loading cards…";
+    // Keep the set pop-up open when refreshing after a save.
+    if (!dialog.open) {
+        dialog.showModal();
+    }
+
+    try {
+        const response = await fetch(`/api/catalog/set?id=${encodeURIComponent(set.id)}`);
+        if (!response.ok) {
+            throw new Error("Could not load the cards in this set.");
+        }
+
+        // Show the artwork, number, and name for each card in the set.
+        const details = await response.json();
+
+        for (const card of details.cards) {
+            const item = document.createElement("li");
+
+            item.dataset.cardId = card.id; // Keep the printing ID so we can match this tile to the owned IDs.
+
+            // Load thumbnails as the user scrolls through the set.
+            if (card.image) {
+                const image = document.createElement("img");
+                image.src = `${card.image}/low.webp`;
+                image.alt = "";
+                image.loading = "lazy";
+                
+                image.addEventListener("error", function() {
+                    image.remove();
+                });
+
+                item.appendChild(image);
+            }
+
+            // Open Card Details by clicking the card name.
+            const label = document.createElement("button");
+            label.type = "button";
+            label.className = "set-card-details-link";
+            label.textContent = `#${card.localId} ${card.name}`;
+            label.addEventListener("click", function() {
+                openCatalogCard(card, function() {
+                    if (dialog.open) {
+                        openSetCards(set);
+                    }
+                }, item.querySelector(".set-card-owned") !== null);
+            });
+            item.appendChild(label);
+            item.querySelector("img")?.addEventListener("click", function() {
+                label.click();
+            });
+
+            list.appendChild(item);
+        }
+
+        // Read the latest ownership data and match it to this set's card IDs.
+        const ownedResponse = await fetch("/api/collection/owned-ids", { cache: "no-store" });
+
+        if (!ownedResponse.ok) {
+            status.textContent = `${details.cards.length} cards · Could not load collection progress`;
+            return;
+        }
+
+        const ownedIds = new Set(await ownedResponse.json());
+
+        function showSetProgress() {
+            const count = details.cards.filter(card => ownedIds.has(card.id)).length;
+            status.textContent = `${count} of ${details.cards.length} collected`;
+        }
+
+        // Use the same ownership button as the card search grid.
+        const cardsById = new Map(details.cards.map(card => [card.id, card]));
+        for (const item of list.children) {
+            const card = cardsById.get(item.dataset.cardId);
+            addCardOwnershipControl(item, card, ownedIds, function() {
+                return {
+                    setName: details.name ?? set.name,
+                    cardNumber: card.localId ?? "",
+                    rarity: ""
+                };
+            }, showSetProgress, function(message) {
+                status.textContent = message;
+            });
+        }
+        showSetProgress();
+    } catch (error) {
+        status.textContent = error.message;
+    }
+}
+
+// Open Card Details from a search result or the set grid.
+async function openCatalogCard(card, onSaved, linkOnly = false) {
+    // Find the fields in the existing Card Details pop-up.
+    const dialog = document.getElementById("card-details-dialog");
+    const detailsName = document.getElementById("card-details-name");
+    const detailsSet = document.getElementById("card-details-set");
+    const detailsRarity = document.getElementById("card-details-rarity");
+    const detailsCondition = document.getElementById("card-details-condition");
+    const detailsStatus = document.getElementById("card-details-status");
+
+    // Clear the previous card's details before opening the pop-up.
+    detailsName.textContent = card.name;
+    detailsSet.textContent = "";
+    detailsRarity.textContent = "";
+    detailsCondition.replaceChildren();
+    detailsStatus.textContent = "Loading card details…";
+
+    dialog.showModal();
+
+    try {
+        // Ask TCGdex for the details of the selected printing.
+        const response = await fetch(`/api/catalog/card?id=${encodeURIComponent(card.id)}`);
+
+        if (!response.ok) {
+            throw new Error("Could not load the card details.");
+        }
+
+        const details = await response.json();
+        detailsSet.textContent = details.set?.name ?? "Unknown";
+        // Ask our C++ server for the binders saved in MySQL.
+        const binderResponse = await fetch("/api/binders");
+
+        if (!binderResponse.ok) {
+            throw new Error("Could not load your binders.");
+        }
+
+        const binders = await binderResponse.json();
+        const binderControls = document.getElementById("catalog-binder-controls");
+        const binderPicker = document.getElementById("catalog-binder-picker");
+        const saveButton = document.getElementById("catalog-save-button");
+        // An owned card can be linked to a binder without changing its condition.
+        const conditionPicker = document.getElementById("catalog-card-condition");
+        conditionPicker.disabled = linkOnly;
+
+        // Replace the click handler each time a new printing is previewed.
+        saveButton.onclick = async function() {
+            if (!binderPicker.value) {
+                detailsStatus.textContent = "Choose a binder first.";
+                return;
+            }
+
+            // Send the binder ID and card details using the names C++ expects.
+            const formData = new URLSearchParams({
+                binderId: binderPicker.value,
+                tcgdexId: card.id,
+                name: details.name ?? card.name,
+                setName: details.set?.name ?? "",
+                cardNumber: details.localId ?? "",
+                rarity: details.rarity ?? "",
+                imageUrl: card.image ? `${card.image}/low.webp` : "",
+                condition: linkOnly ? "Keep existing" : conditionPicker.value
+            });
+
+            // Prevent a second click while the save is in progress.
+            saveButton.disabled = true;
+            detailsStatus.textContent = "Saving card…";
+
+            try {
+                const saveResponse = await fetch("/api/binders/import-card", {
+                    method: "POST",
+                    body: formData
+                });
+                const message = await saveResponse.text();
+
+                if (!saveResponse.ok) {
+                    throw new Error(message);
+                }
+
+                detailsStatus.textContent = message;
+                onSaved?.(); // Refresh the set grid after MySQL confirms the save.
+            } catch (error) {
+                detailsStatus.textContent = error.message;
+            } finally {
+                saveButton.disabled = false;
+            }
+        };
+
+        // Remove options from the last preview and list the saved binders.
+        binderPicker.replaceChildren(new Option("Choose a binder", ""));
+
+        for (const binder of binders) {
+            binderPicker.add(new Option(binder.name, binder.binderId));
+        }
+
+        // Show the picker for this preview and hide it when the pop-up closes.
+        if (dialog.open) {
+            binderControls.hidden = false;
+            dialog.addEventListener("close", function() {
+                binderControls.hidden = true;
+            }, { once: true });
+        }
+
+        detailsRarity.textContent = details.rarity ?? "Unknown";
+        detailsStatus.textContent = "";
+
+    } catch (error) {
+        detailsStatus.textContent = error.message;
+    }
+}
+
+// Save the binder name and refresh the binder covers.
+newBinderForm.addEventListener("submit", async function(event) {
+    event.preventDefault();
+
+    const nameInput = document.getElementById("new-binder-name");
+    const status = document.getElementById("new-binder-status");
+    const createButton = newBinderForm.querySelector("button");
+    const name = nameInput.value.trim();
+
+    if (!name) {
+        status.textContent = "Enter a binder name.";
+        nameInput.focus();
+        return;
+    }
+
+    createButton.disabled = true;
+    status.textContent = "Creating binder…";
+
+    try {
+        const response = await fetch("/api/binders", {
+            method: "POST",
+            body: new URLSearchParams({ name })
+        });
+        const message = await response.text();
+
+        if (!response.ok) {
+            throw new Error(message || "Could not create the binder.");
+        }
+
+        newBinderForm.reset();
+        status.textContent = "Binder created.";
+        if (!newBinderForm.hidden) {
+            await loadBinders();
+        }
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        createButton.disabled = false;
+    }
+});
+
+// Mark a printing owned or unowned without changing its binder links.
+function addCardOwnershipControl(tile, card, ownedIds, getMetadata, onChange, onError) {
+    const badge = document.createElement("span");
+    const corner = document.createElement("button");
+    corner.type = "button";
+    corner.className = "set-card-check";
+    corner.setAttribute("aria-label", `Owned: ${card.name}`);
+
+    function showOwnership(owned) {
+        corner.textContent = owned ? "✓" : "□";
+        corner.setAttribute("aria-pressed", String(owned));
+        badge.className = owned ? "set-card-owned" : "set-card-missing";
+        badge.textContent = owned ? "Owned" : "Missing";
+    }
+
+    showOwnership(ownedIds.has(card.id));
+    corner.addEventListener("click", async function() {
+        const wasOwned = ownedIds.has(card.id);
+        corner.disabled = true;
+
+        try {
+            let response;
+            if (wasOwned) {
+                const params = new URLSearchParams({ tcgdexId: card.id });
+                response = await fetch(`/api/collection/mark-unowned?${params}`, { method: "PUT" });
+            } else {
+                const metadata = await getMetadata();
+                response = await fetch("/api/binders/import-card", {
+                    method: "POST",
+                    body: new URLSearchParams({
+                        binderId: "0",
+                        tcgdexId: card.id,
+                        name: card.name,
+                        ...metadata,
+                        imageUrl: card.image ? `${card.image}/low.webp` : "",
+                        condition: "Unknown"
+                    })
+                });
+            }
+
+            if (!response.ok) {
+                throw new Error(await response.text() || "Could not update ownership.");
+            }
+
+            if (wasOwned) {
+                ownedIds.delete(card.id);
+            } else {
+                ownedIds.add(card.id);
+            }
+            showOwnership(!wasOwned);
+            onChange();
+        } catch (error) {
+            onError(error.message);
+        } finally {
+            corner.disabled = false;
+        }
+    });
+
+    tile.append(badge, corner);
+}
+
+// Filter the visible tiles as the user types.
+const setsFilterInput = document.getElementById("sets-filter-input");
+const myCardsFilterInput = document.getElementById("my-cards-filter-input");
+
+function filterSets() {
+    const query = setsFilterInput.value.trim().toLowerCase();
+    for (const tile of document.querySelectorAll("#newest-sets > button")) {
+        const name = tile.querySelector("strong").textContent.toLowerCase();
+        tile.hidden = !name.includes(query);
+    }
+}
+
+function filterMyCards() {
+    const query = myCardsFilterInput.value.trim().toLowerCase();
+    for (const tile of document.querySelectorAll("#card-list > .card-slot")) {
+        tile.hidden = !tile.dataset.pokemon.includes(query);
+    }
+}
+
+setsFilterInput.addEventListener("input", filterSets);
+myCardsFilterInput.addEventListener("input", filterMyCards);
+

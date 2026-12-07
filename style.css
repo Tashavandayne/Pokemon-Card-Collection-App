@@ -1,3 +1,4 @@
+/* Style the main navigation buttons. */
 .button {
     background-color: #4CAF50;
     border: none;
@@ -11,6 +12,7 @@
     cursor: pointer;
 }
 
+/* Give the Login button its own color in the navigation bar. */
 .login-button {
     background-color: #008CBA;
     border: none;
@@ -24,6 +26,7 @@
     cursor: pointer;
 }
 
+/* Give the Sign Up button its own color in the navigation bar. */
 .signup-button {
     background-color: #f44336;
     border: none;
@@ -37,6 +40,7 @@
     cursor: pointer;
 }
 
+/* Display saved cards in three columns with space between them. */
 #card-list {
     display: grid;
     grid-template-columns: repeat(3, 200px);
@@ -44,11 +48,13 @@
     padding: 20px;
 }
 
+/* Give each ownership checkbox a card slot to position itself within. */
 .card-slot {
     position: relative;
     width: 200px;
 }
 
+/* Place the ownership checkbox over the top-right corner of the card. */
 .ownership-checkbox {
     position: absolute;
     top: 8px;
@@ -58,13 +64,14 @@
     z-index: 1;
 }
 
+/* Show saved cards in grayscale until their ownership checkbox is checked. */
 .card-image {
     width: 200px;
     position: relative;
     filter: grayscale(100%);
 }
 
-/* Let the card image fill the button without the default border or padding. */
+/* Let the card image fill the button that opens Card Details. */
 .card-details-button {
     display: block;
     padding: 0;
@@ -73,13 +80,370 @@
     cursor: pointer;
 }
 
-/* Restore color when the ownership checkbox is checked. */
+/* Restore color when the ownership checkbox immediately before the button is checked. */
 .ownership-checkbox:checked + .card-details-button .card-image {
     filter: grayscale(0%);
 }
 
+/* Keep the saved card slot visible when its image fails to load. */
 .missing-image {
     display: block;
     height: 280px;
     background-color: #eeeeee;
+}
+
+/* Arrange online search results in columns that wrap on smaller screens. */
+#catalog-search-results {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
+    gap: 12px;
+    max-width: 900px;
+}
+
+/* Add space around the search area only when it contains results or a message. */
+#catalog-search-results:not(:empty) {
+    margin: 12px 0 20px;
+}
+
+/* Stack the image, label, and Choose card button inside each search result. */
+#catalog-search-results > div {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    text-align: center;
+}
+
+/* Give thumbnails and missing-image placeholders the same space. */
+#catalog-search-results img,
+#catalog-search-results > div:not(:has(> img))::before {
+    width: 130px;
+    height: 180px;
+    border-radius: 4px;
+}
+
+/* Fit the entire card artwork inside the thumbnail without stretching it. */
+#catalog-search-results img {
+    object-fit: contain;
+}
+
+/* Show a placeholder when a search result has no image element. */
+#catalog-search-results > div:not(:has(> img))::before {
+    content: "No image";
+    display: grid;
+    place-items: center;
+    background-color: #eee;
+    color: #555;
+}
+
+/* Push the buttons to the bottom so they line up when card names wrap. */
+#catalog-search-results button {
+    margin-top: auto;
+}
+
+/* Hide the saved card grid while the online search area has content. */
+#catalog-search-results:not(:empty) ~ #card-list {
+    display: none;
+}
+
+/* Display saved binder covers side by side without list bullets. */
+#binder-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+    list-style: none;
+    padding: 0;
+    margin: 24px 0;
+}
+
+/* Style each binder button as a navy cover with a gold spine. */
+#binder-list button {
+    width: 200px;
+    min-height: 155px;
+    padding: 24px 18px;
+    border: 1px solid #304463;
+    border-left: 10px solid #f5c451;
+    border-radius: 6px 14px 14px 6px;
+    background: linear-gradient(145deg, #233b60, #111d32);
+    box-shadow: 0 6px 14px #111d3226;
+    color: white;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: left;
+    cursor: pointer;
+}
+
+/* Lighten the cover when the mouse is over it. */
+#binder-list button:hover {
+    background: linear-gradient(145deg, #2e4a75, #192b46);
+}
+
+/* Outline the cover when it receives keyboard focus. */
+#binder-list button:focus-visible {
+    outline: 3px solid #a36b00;
+    outline-offset: 4px;
+}
+
+/* Give the Home directions the same navy and gold colors as the binders. */
+#home-guide {
+    max-width: 760px;
+    margin: 24px 0;
+    padding: 28px;
+    border-left: 6px solid #f5c451;
+    border-radius: 12px;
+    background: linear-gradient(145deg, #233b60, #111d32);
+    color: #fffaf0;
+    font-family: system-ui, sans-serif;
+}
+
+#home-guide h1 {
+    margin: 0 0 14px;
+    font-size: 32px;
+}
+
+#home-guide ol {
+    margin: 0;
+    padding-left: 24px;
+    line-height: 1.6;
+}
+
+#home-guide li + li {
+    margin-top: 8px;
+}
+
+/* Remove the spacing reserved for the binder list when it is empty. */
+#binder-list:empty {
+    margin: 0;
+}
+
+/* Arrange the newest sets in tiles that wrap on smaller screens. */
+#newest-sets {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 12px;
+}
+
+#newest-sets > button {
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 8px;
+    min-height: 100px;
+    padding: 12px;
+    border: 1px solid #506384;
+    border-radius: 8px;
+    background-color: #233b60;
+    text-align: center;
+}
+
+#newest-sets img {
+    width: 100%;
+    height: 48px;
+    object-fit: contain;
+}
+
+#newest-sets span {
+    color: #f5c451;
+    font-size: 14px;
+}
+
+/* Give the set pop-up room for several cards across. */
+#set-cards-dialog {
+    box-sizing: border-box;
+    width: min(900px, calc(100% - 32px));
+    max-height: 90vh;
+    padding: 20px;
+    border: 1px solid #506384;
+    border-radius: 12px;
+    background-color: #111d32;
+    color: #fffaf0;
+    font-family: system-ui, sans-serif;
+}
+
+#set-cards-title {
+    margin: 0;
+}
+
+#set-cards-status {
+    color: #f5c451;
+}
+
+/* Scroll the cards inside the pop-up so Close stays visible. */
+#set-cards-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 12px;
+    max-height: 60vh;
+    overflow-y: auto;
+    margin: 16px 0 0;
+    padding: 0 8px 0 0;
+    list-style: none;
+}
+
+/* Keep each card's artwork and label together. */
+#set-cards-list li {
+    display: grid;
+    align-content: start;
+    gap: 8px;
+    padding: 8px;
+    border-radius: 8px;
+    background-color: #233b60;
+    text-align: center;
+    font-size: 14px;
+}
+
+#set-cards-list img {
+    width: 100%;
+    aspect-ratio: 245 / 337;
+    object-fit: contain;
+}
+
+/* Make owned and missing printings easy to spot in the set grid. */
+.set-card-owned {
+    color: #a7f3c0;
+    font-weight: 700;
+}
+
+.set-card-missing {
+    color: #c5cee0;
+}
+
+/* Show missing cards in grayscale so owned cards stand out. */
+#set-cards-list li:has(> .set-card-missing) img {
+    filter: grayscale(100%);
+}
+
+/* Place the ownership control over the top-right corner of each set card. */
+#set-cards-list li {
+    position: relative;
+}
+
+.set-card-check {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid #7890b3;
+    border-radius: 6px;
+    background-color: #111d32;
+    color: #fff;
+    font: 700 18px / 1 system-ui, sans-serif;
+}
+
+button.set-card-check {
+    cursor: pointer;
+}
+
+button.set-card-check[aria-pressed="true"] {
+    background-color: #17633d;
+    color: #d0ffe0;
+}
+
+/* Let the card name open details while keeping the set tile style. */
+.set-card-details-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+#set-cards-list img {
+    cursor: pointer;
+}
+
+/* Reserve space for artwork when a set card has no image. */
+#set-cards-list li:not(:has(> img))::before {
+    content: "No image available";
+    display: grid;
+    place-items: center;
+    aspect-ratio: 245 / 337;
+    border-radius: 6px;
+    background-color: #182842;
+    color: #c5cee0;
+}
+
+/* Keep the ownership button above the artwork or placeholder. */
+#set-cards-list .set-card-check {
+    z-index: 1;
+}
+
+/* Give each search result a corner for its ownership button. */
+#catalog-search-results > div {
+    position: relative;
+}
+
+#catalog-search-results .set-card-check {
+    z-index: 1;
+    margin-top: 0;
+}
+
+/* Match the set grid by showing missing artwork in grayscale. */
+#catalog-search-results > div:has(> .set-card-missing) img {
+    filter: grayscale(100%);
+}
+
+#catalog-search-results .set-card-owned {
+    color: #17633d;
+}
+
+#catalog-search-results .set-card-missing {
+    color: #555;
+}
+
+#catalog-search-results img {
+    cursor: pointer;
+}
+
+/* Give the live filters room above their grids. */
+.live-filter {
+    margin: 12px 0;
+}
+
+.live-filter input {
+    display: block;
+    box-sizing: border-box;
+    width: min(100%, 320px);
+    margin-top: 6px;
+    padding: 8px 10px;
+    border: 1px solid #879ab8;
+    border-radius: 6px;
+    font: inherit;
+}
+
+/* Hide set tiles and owned cards that don't match the typed name. */
+#newest-sets > button[hidden],
+#card-list > .card-slot[hidden] {
+    display: none;
+}
+
+/* Match the ownership checkboxes on binder cards. */
+button.set-card-check {
+    box-sizing: border-box;
+    width: 20px;
+    height: 20px;
+    border: 1px solid #767676;
+    border-radius: 3px;
+    background-color: white;
+    color: transparent; /* Hide the square character inside the empty box. */
+    font: bold 16px / 1 system-ui, sans-serif;
+}
+
+/* Use a blue box and white check for an owned card. */
+button.set-card-check[aria-pressed="true"] {
+    border-color: #0075ff;
+    background-color: #0075ff;
+    color: white;
 }
