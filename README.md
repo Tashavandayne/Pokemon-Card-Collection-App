@@ -1,89 +1,69 @@
 # Pokémon Card Collection App
 
-This is my Computer Science capstone project at SUNY Polytechnic Institute. I am building an app to help Pokémon collectors organize their cards into digital binders and keep track of what they have and what they still need.
+This is my Computer Science capstone project at SUNY Polytechnic Institute. As a Pokémon card collector, I wanted a way to organize my collection in digital binders and see which cards I own or still need.
 
-As a Pokémon card collector, I wanted a way to see my collection in a binder layout, including cards I am missing. My goal is to eventually make the app available online through AWS.
+## What the app does
 
-## Cycle 2 / Demo 2
+- Search the TCGdex API for real Pokémon cards and see different printings, artwork, sets, and rarities when available.
+- Browse the latest sets from the home page.
+- Choose a card’s condition and save that printing to a digital binder.
+- Open **My Binders** to view saved binders or **My Cards** to see owned cards.
+- Save binder membership, card conditions, and quantities in MySQL.
 
-The app uses a local C++ web server and a MySQL database. MySQL stores the card catalog, saved binders, which cards belong to each binder, and the quantities I own by condition.
+## Capstone demos
 
-- Home displays the full local card catalog. The search box filters the current grid by Pokémon name.
-- **My Binders** lists saved binders. Opening a binder displays its saved cards.
-- **Add to binder** links an existing catalog card to the open binder. **Remove from binder** removes that link and keeps the card and its owned copies in the collection.
-- A card with an owned quantity above zero appears in color. A card with zero owned copies appears in grayscale.
-- Clicking a card image opens **Card Details**. Set and rarity come from the catalog and are read-only. The condition dropdown lets me change the condition of a group of owned copies and save it to MySQL.
-- I verified that binder additions, binder removals, condition changes, and quantity changes survived restarting the C++ server.
-
-## Project files
-
-| File or folder | Purpose |
+| Demo | What I built |
 | --- | --- |
-| `main.cpp` | C++ web server, API routes, and MySQL queries |
-| `httplib.h` | cpp-httplib header used by the web server |
-| `libmysql.dll` | MySQL client library used by the Windows build |
-| `capstone.sql` | Creates the database tables and loads the starter binder and cards |
-| `index.html` | Main page and Card Details dialog |
-| `style.css` | Binder layout, card styling, and ownership colors |
-| `script.js` | Renders cards and connects browser controls to the server |
-| `images/` | Local card images |
+| Demo 1 | A locally running web app with a digital binder layout and basic controls to manually manage cards. |
+| Demo 2 | A MySQL database to save binders, cards, conditions, and quantities. |
+| Demo 3 | TCGdex integration for real card search and a deployment on a Windows Server instance in Amazon EC2. |
+
+## Technology used
+
+- **Frontend:** HTML, CSS, and JavaScript
+- **Backend:** C++17 and cpp-httplib
+- **Database:** MySQL Server 8.0
+- **Card data:** TCGdex, requested from the C++ server through WinHTTP
+- **Hosting:** Amazon EC2 running Windows Server 2025
 
 ## Running the app locally
 
-My development setup uses Windows, PowerShell, MinGW-w64, MySQL Server 8.0, MySQL Workbench, and Visual Studio Code. The app connects to MySQL at `127.0.0.1:3306` using the local `root` account and the `capstone` database.
-
 ### Set up MySQL
 
-1. Start MySQL Server and connect in MySQL Workbench.
-2. For a fresh setup, open and run `capstone.sql` once. It creates the `capstone` database, the starter binder, and five card entries with sample quantities.
-3. If you already have the Demo 2 `capstone` database, use it as-is. The setup script expects the database name to be available.
+For a fresh database, run `capstone.sql` first. It creates the `capstone` database, the tables, and starter data. Then run `import_card_to_binder.sql` to create the stored procedure the app uses to save cards from TCGdex to a binder.
 
-### Build and start the server
+The Demo 3 build requires both scripts. If you only load `capstone.sql`, the homepage and search can still work, but saving an API card to a binder can fail. The procedure script was installed separately on EC2 and is currently needed alongside the files in the repository.
 
-Open PowerShell in the project folder. Keep `httplib.h`, `libmysql.dll`, and the web files in that folder. The paths below match my installation. Adjust them if MySQL or MinGW-w64 is installed elsewhere.
+### Build and start
 
-```powershell
-$env:Path = 'C:\Program Files\MySQL\MySQL Server 8.0\bin;C:\mingw64\bin;' + $env:Path
-g++ -std=c++17 -D_WIN32_WINNT=0x0A00 -I "C:\Program Files\MySQL\MySQL Server 8.0\include" main.cpp .\libmysql.dll -o capstone.exe -pthread -lws2_32 -lcrypt32
-```
-
-Set the database password and start the executable in the same terminal. PowerShell prompts for the password locally.
+Open PowerShell in the project folder on Windows. You’ll need MinGW-w64 with `g++` on your PATH and MySQL Server 8.0 running locally. Adjust the MySQL paths if your installation is in a different folder.
 
 ```powershell
-$env:CAPSTONE_DB_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'MySQL password' -AsSecureString)).Password
+$mysql = 'C:\Program Files\MySQL\MySQL Server 8.0'
+$env:Path = "$mysql\bin;$mysql\lib;$env:Path"
+
+g++ -std=c++17 -D_WIN32_WINNT=0x0A00 -I "$mysql\include" main.cpp .\libmysql.dll -o capstone.exe -pthread -lws2_32 -lcrypt32 -lwinhttp
+
+$env:CAPSTONE_DB_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'MySQL root password' -AsSecureString)).Password
 .\capstone.exe
 ```
 
-Keep the terminal open and visit [the local app](http://127.0.0.1:8080/). Use this address so the browser can send requests to the C++ server. Press **Ctrl+C** in the server terminal to stop it. If you change `main.cpp`, stop the server before rebuilding.
+Keep PowerShell open while using the app. Open [http://127.0.0.1:8080](http://127.0.0.1:8080) in your browser.
+
+## AWS deployment
+
+For Demo 3, I deployed the C++ server, web files, and MySQL database to a Windows EC2 instance. The local source uses `127.0.0.1:8080`. For the EC2 build, I changed the listening address to `0.0.0.0:8080` so I could open the app from my laptop’s browser. I configured Windows Firewall and the EC2 security group to allow the demo traffic on port 8080, with the EC2 rule limited to my IP address.
 
 ## Demo walkthrough
 
-1. Open the app and use **Search cards** to find a Pokémon.
-2. Click **My Binders**, then **My Pokemon Binder**. Remove a starter card and reopen the binder to check that it is gone. Select that card in **Card to add** and click **Add to binder** to restore it.
-3. Click Charizard’s image to see its set, rarity, and saved condition. Choose a different condition and click **Save**.
-4. Close Card Details, change Charizard’s quantity using the number box, and press **Tab**. Reopen Card Details to verify that the new quantity appears under the saved condition.
-5. Stop and restart the server. Refresh the browser, reopen the binder, and check the saved membership, condition, and quantity.
-
-The top **Add Card** form creates a new catalog entry from a typed Pokémon name. To place a card that already exists into a binder, use **Add to binder** inside the saved binder.
-
-## Current limitations
-
-- The app uses a small local catalog and image files named after Pokémon, such as `Charizard.png`. The Add Card form does not download artwork or identify specific printings.
-- The condition dropdown changes the condition of an entire group of copies. The grid’s quantity field supports cards with one owned condition group. Splitting copies across multiple conditions is planned for Demo 3.
-- The database has tables for decks and the wishlist. Their browser controls are still planned.
-- The app currently runs locally. AWS deployment is planned for Demo 3.
-
-## Development plan
-
-| Cycle | Goal |
-| --- | --- |
-| Cycle 1 / Demo 1 | Build the local app, binder layout, and basic collection controls |
-| Cycle 2 / Demo 2 | Save collection and binder changes in MySQL and expand the card details |
-| Cycle 3 / Demo 3 | Deploy to AWS and improve collection management, including splitting copies across conditions |
+1. Open the app and search for **Pikachu**.
+2. Choose a printing with an image and open **Card Details**.
+3. Choose a binder and condition, then click **Save to binder**.
+4. Open **My Binders**, select the same binder, and refresh the page to show that the card is still there.
 
 ## Author
 
 Tasha Van Dayne  
 Computer Science capstone project, SUNY Polytechnic Institute
 
-This is a student project and is not affiliated with or endorsed by The Pokémon Company. Pokémon names and card artwork belong to their respective owners.
+This is a student project. Pokémon names and card artwork belong to their respective owners.
